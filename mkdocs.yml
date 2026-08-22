@@ -70,6 +70,7 @@ markdown_extensions:
 
 nav:
   - Home: index.md
+  - Your first strategy: 06-your-first-strategy.md
   - Method:
       - The three rules: 00-the-rules.md
       - Research workflow: 01-workflow.md
