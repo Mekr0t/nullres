@@ -50,7 +50,8 @@ BATTERY_ARGS = {"transfer_symbols", "transfer_start"}
 # every other key. The values are frozen here on purpose, not read from the
 # dataclass: a later change of default IS a different experiment. When you add a
 # config key, add it here too.
-ADDED_KEYS = {"margin.enabled": True, "margin.maintenance_rate": 0.025}
+ADDED_KEYS = {"margin.enabled": True, "margin.maintenance_rate": 0.025,
+              "cost.impact_coef": 0.0, "cost.capital_usd": 100_000.0}
 
 # What xsec wrote before it recorded its arguments.
 _LEGACY_XSEC = re.compile(r"(\d+) symbols, top_n=(\d+|None)")
@@ -114,9 +115,12 @@ def flatten_config(cfg: Any, prefix: str = "") -> dict[str, Any]:
 
 
 def _significant(flat: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in flat.items()
-            if k.rsplit(".", 1)[-1] not in COSMETIC
-            and not (k in ADDED_KEYS and v == ADDED_KEYS[k])}
+    out = {k: v for k, v in flat.items()
+           if k.rsplit(".", 1)[-1] not in COSMETIC
+           and not (k in ADDED_KEYS and v == ADDED_KEYS[k])}
+    if "cost.impact_coef" not in out:       # nothing reads the account size then
+        out.pop("cost.capital_usd", None)
+    return out
 
 
 def _with_args(cfg: Any, args: dict[str, Any] | None) -> dict[str, Any]:

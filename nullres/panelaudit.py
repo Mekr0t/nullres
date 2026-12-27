@@ -33,6 +33,8 @@ regenerate. That is exactly backwards.
 
 from __future__ import annotations
 
+import copy
+
 import numpy as np
 import pandas as pd
 
@@ -55,7 +57,7 @@ def shuffled_label_auc(panel, cfg, seed: int = 0) -> float:
     would change which rows are trained on, so the control would no longer be
     the same experiment with the signal removed.
     """
-    from nullres.crosssec import Panel, fit_predict_panel
+    from nullres.crosssec import fit_predict_panel
 
     def permute(group: pd.Series) -> pd.Series:
         ts = group.index.get_level_values("ts")[0]
@@ -71,10 +73,8 @@ def shuffled_label_auc(panel, cfg, seed: int = 0) -> float:
 
     shuffled = panel.y.groupby(level="ts", group_keys=False).apply(permute)
 
-    control = Panel(features=panel.features, y=shuffled, ret_next=panel.ret_next,
-                    tradable=panel.tradable, funding=panel.funding,
-                    times=panel.times, horizon=panel.horizon,
-                    symbols=panel.symbols, delisted=panel.delisted)
+    control = copy.copy(panel)          # every other field stays what it was
+    control.y = shuffled
     _, reports = fit_predict_panel(control, cfg, verbose=False)
     return float(np.nanmean([r["auc"] for r in reports]))
 
@@ -87,6 +87,9 @@ def survivors_only_auc(panel, cfg) -> float | None:
     """
     from nullres.crosssec import Panel, fit_predict_panel
 
+    def only(frame: pd.DataFrame | None) -> pd.DataFrame | None:
+        return None if frame is None else frame[keep]
+
     if not panel.delisted:
         return None
     dead = set(panel.delisted)
@@ -97,7 +100,11 @@ def survivors_only_auc(panel, cfg) -> float | None:
                     ret_next=panel.ret_next[keep],
                     tradable=panel.tradable[keep], funding=panel.funding[keep],
                     times=panel.times, horizon=panel.horizon,
-                    symbols=keep, delisted={})
+                    symbols=keep, delisted={},
+                    adverse_up=only(panel.adverse_up),
+                    adverse_down=only(panel.adverse_down),
+                    adv_usd=only(panel.adv_usd),
+                    sigma_day=only(panel.sigma_day))
     _, reports = fit_predict_panel(control, cfg, verbose=False)
     return float(np.nanmean([r["auc"] for r in reports]))
 

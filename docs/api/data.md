@@ -40,6 +40,8 @@
 
 ::: nullres.strategies.ml
 
+::: nullres.strategies.cross
+
 ## Orchestration
 
 ::: nullres.pipeline

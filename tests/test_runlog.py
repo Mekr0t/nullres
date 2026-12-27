@@ -555,12 +555,14 @@ def test_new_keys_count_once_they_change_something(key, value):
     assert config_distance(changed, then) == (1, [f"margin.{key}"])
 
 
-def test_the_margin_defaults_are_the_ones_the_ledger_ignores():
+def test_the_new_defaults_are_the_ones_the_ledger_ignores():
     """A changed default is a changed experiment and must show as one."""
-    from nullres.config import MarginConfig
+    from nullres.config import CostConfig, MarginConfig
     from nullres.runlog import ADDED_KEYS
 
-    assert flatten_config(MarginConfig(), "margin.") == ADDED_KEYS
+    defaults = {**flatten_config(MarginConfig(), "margin."),
+                **flatten_config(CostConfig(), "cost.")}
+    assert {k: defaults[k] for k in ADDED_KEYS} == ADDED_KEYS
 
 
 def test_the_real_ledger_still_matches_itself():

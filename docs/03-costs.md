@@ -182,6 +182,7 @@ target changes or a scheduled rebalance arrives. Per bar, in this order:
 
 ```
 fee        rate x notional traded, drift that has to be traded back included
+impact     optional, see below
 price P&L  sum of notional x SIMPLE return
 funding    sum of notional x rate, for every settlement in (open[t+1], open[t+2]]
 margin     liquidated if equity <= maintenance_rate x gross notional
@@ -200,13 +201,56 @@ from then on: no positions, no trades, -100% in the table and a line under it
 with the date. `[margin]` in the config sets the rate (default 2.5% of gross
 notional) or switches the check off.
 
+## Slippage that depends on the coin and the size
+
+By default slippage is one number, `cost.slippage_bps`, for every coin and any
+order. Setting `cost.impact_coef` above zero adds a square-root impact term, per
+asset and per trade:
+
+```
+slippage   = slippage_bps/1e4 + impact_coef x sigma_day x sqrt(order_usd / adv_usd)
+order_usd  = capital_usd x |weight traded|
+adv_usd    = mean daily dollar volume, 180 bars up to the close before the fill
+sigma_day  = daily volatility, the same bars
+```
+
+```toml
+[cost]
+slippage_bps = 3.0        # the half-spread, always charged
+impact_coef  = 1.0        # 0 = off, the default; about 1 is typical in the literature
+capital_usd  = 100000.0   # the account the weights are applied to
+```
+
+A worked example: 10,000 USD of a coin that trades 100 million a day and moves 5%
+a day costs `1 x 0.05 x sqrt(0.0001)` = 5bps, on top of the flat part. Four times
+the order, or a quarter of the volume, doubles it.
+
+What to know before reading a result that uses it:
+
+- **The account does not grow.** Orders are sized on `capital_usd` for the whole
+  backtest. That understates impact for a book that compounded its profits, and
+  overstates it for one that lost.
+- **Unknown liquidity is charged, not waived.** A coin that stopped trading is
+  exited at the liquidity of its last traded bar. A coin with fewer than 30 bars
+  of history is priced as if it traded 1 million USD a day at 10% daily
+  volatility, which is 1% per side for a 10,000 USD order.
+- **Everything still fills.** An order larger than a day's volume gets a terrible
+  price, not a rejection.
+- **The cost-sensitivity table sweeps the flat part.** Impact is charged on top in
+  every row. `nullres budget` ignores impact altogether.
+- `nullres run` and `nullres xsec` print the average slippage each book really
+  paid, and the ledger records it as `paid_slippage_bps`.
+
+`tests/test_impact.py` checks it against hand-worked trades and a separate loop.
+
 ## What the engine does not model
 
 Be aware of these before trusting any number it produces:
 
-- **Partial fills and depth.** It assumes your size never moves the market.
-  True for $1k, false for $1M.
-- **Slippage correlated with signal.** Modelled as a constant. In reality it is
+- **Partial fills and depth.** Every order fills completely. By default your size
+  does not move the market either: true for $1k, false for $1M. `impact_coef`
+  above adds an average price for that, not an order book.
+- **Slippage correlated with signal.** Not modelled. In reality it is
   worst exactly when your signal is strongest, because everyone else's signal
   fired too.
 - **Funding on the single-asset path.** Those bars are spot. `nullres xsec`

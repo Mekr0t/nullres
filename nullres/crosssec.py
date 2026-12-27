@@ -76,6 +76,10 @@ class Panel:
     # check only. Without them it sees the end of each bar and nothing between.
     adverse_up: pd.DataFrame | None = None
     adverse_down: pd.DataFrame | None = None
+    # ts x symbol, trailing daily dollar volume and volatility at the close of
+    # t. Only `cost.impact_coef` needs them. See `backtest.impact`.
+    adv_usd: pd.DataFrame | None = None
+    sigma_day: pd.DataFrame | None = None
 
 
 def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
@@ -208,6 +212,17 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
         .reindex(times).shift(-1).fillna(0.0) for side in ("high", "low"))
     del live
 
+    from nullres.backtest.impact import trailing_liquidity
+
+    # From every bar in the archive, not `live`: hours in which a thin coin did
+    # not trade at all belong in its average volume.
+    liquidity = {s: trailing_liquidity(b, d.bars_per_year / 365)
+                 for s, b in bars_by_symbol.items()}
+    adv_usd, sigma_day = (
+        pd.DataFrame({s: known[column] for s, known in liquidity.items()})
+        .reindex(times) for column in ("adv_usd", "sigma_day"))
+    del liquidity
+
     funding = pd.DataFrame(funding_cols)
 
     # A wide panel is the memory peak of this whole repository: 123 symbols x
@@ -253,6 +268,8 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
         delisted={s: t for s, t in delisted.items() if s in built},
         adverse_up=adverse_up,
         adverse_down=adverse_down,
+        adv_usd=adv_usd,
+        sigma_day=sigma_day,
     )
 
 
@@ -639,11 +656,22 @@ def backtest_panel(positions: pd.DataFrame, panel: Panel, cost_cfg,
     `position` in the result is gross exposure.
     """
     from nullres.backtest.engine import simulate
+    from nullres.backtest.impact import impact_scale
 
     def on_book(frame: pd.DataFrame | None) -> np.ndarray | None:
         return (None if frame is None else
                 frame.reindex(positions.index)[positions.columns]
                 .fillna(0.0).to_numpy(dtype="float64"))
+
+    impact = None
+    if cost_cfg.impact_coef > 0:
+        if panel.adv_usd is None or panel.sigma_day is None:
+            raise ValueError("cost.impact_coef is set but the panel has no "
+                             "adv_usd and sigma_day to price it with")
+        # Priced over the panel's whole history, before any cut to the book's.
+        # Not `on_book`: its zero for a missing cell would be a free trade.
+        scale = impact_scale(panel.adv_usd, panel.sigma_day, cost_cfg)
+        impact = scale.reindex(positions.index)[positions.columns].to_numpy()
 
     scheduled = None
     if rebalance:
@@ -660,6 +688,7 @@ def backtest_panel(positions: pd.DataFrame, panel: Panel, cost_cfg,
         adverse_up=on_book(panel.adverse_up),
         adverse_down=on_book(panel.adverse_down),
         rebalance=scheduled,
+        impact=impact,
     )
 
 

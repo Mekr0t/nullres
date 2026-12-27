@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -69,4 +70,51 @@ def read_parquet_or_discard(path: str | Path) -> pd.DataFrame | None:
         return None
 
 
-__all__ = ["write_parquet_atomic", "read_parquet_or_discard"]
+MISSING_SUFFIX = ".missing"
+# Binance publishes archives with a delay, so a month that just ended may 404
+# only because it is not out yet. Only remember months that ended this long ago.
+SETTLE_DAYS = 60
+
+
+def utc_now() -> datetime:
+    """Current UTC time. A module-level function so tests can pin the clock."""
+    return datetime.now(timezone.utc)
+
+
+def month_is_settled(month: str) -> bool:
+    """True if `YYYY-MM` ended at least SETTLE_DAYS ago (UTC)."""
+    year, mon = (int(x) for x in month.split("-"))
+    ended = datetime(year + (mon == 12), mon % 12 + 1, 1, tzinfo=timezone.utc)
+    return utc_now() - ended >= timedelta(days=SETTLE_DAYS)
+
+
+def is_remembered_absence(parquet_path: str | Path) -> bool:
+    """True if a confirmed-404 marker sits beside `parquet_path`."""
+    return Path(parquet_path).with_suffix(MISSING_SUFFIX).exists()
+
+
+def remember_absence(parquet_path: str | Path, month: str) -> None:
+    """Record that the archive confirmed `month` does not exist (HTTP 404).
+
+    Writes an empty `<name>.missing` beside the parquet path. Only call this on
+    a real 404 — a timeout or a 5xx must not be remembered. Nothing is written
+    for a month that is too recent to be sure of.
+
+    To forget every marker and re-check Binance, delete the `*.missing` files
+    in the cache directory.
+    """
+    if not month_is_settled(month):
+        return
+    marker = Path(parquet_path).with_suffix(MISSING_SUFFIX)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        # "x" is create-exclusive: if two processes race here, one gets the
+        # file and the other sees it already exists. Both outcomes are fine.
+        with open(marker, "x"):
+            pass
+    except FileExistsError:
+        pass
+
+
+__all__ = ["write_parquet_atomic", "read_parquet_or_discard", "remember_absence",
+           "is_remembered_absence", "month_is_settled", "utc_now"]

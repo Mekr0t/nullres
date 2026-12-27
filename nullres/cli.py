@@ -382,6 +382,9 @@ def _apply_override(cfg, spec: str) -> None:
         raise ConfigError(f"unknown config path {path!r}")
 
     setattr(target, key, _coerce(raw, getattr(target, key)))
+    # Assignment skips the checks a value from the file goes through.
+    if hasattr(target, "__post_init__"):
+        target.__post_init__()
 
 
 def _coerce(raw: str, current):

@@ -48,6 +48,28 @@ def ledger_line(record) -> list[str]:
                 f"config {record.config_hash}  git {record.git_sha}{dirty}"]
 
 
+def _per_side(cost) -> str:
+    """What one side of a trade is charged, as configured."""
+    impact = " + impact" if cost.impact_coef > 0 else ""
+    return f"{cost.fee_bps + cost.slippage_bps:.0f}bps/side{impact}"
+
+
+def _impact_block(cost, metrics: dict[str, dict]) -> list[str]:
+    """The slippage model and what it charged. Nothing when it is flat."""
+    if cost.impact_coef <= 0:
+        return []
+    lines = ["", f"Slippage: {cost.slippage_bps:g}bps + {cost.impact_coef:g} x "
+                 f"daily volatility x sqrt(order / daily volume), for an",
+             f"account of {cost.capital_usd:,.0f} USD whose orders do not grow "
+             f"with its profits.",
+             "Average slippage paid per side, fee not included:"]
+    for name, m in metrics.items():
+        paid = m["paid_slippage_bps"]
+        lines.append(f"  {name:<18}" + ("no trades" if paid is None
+                                        else f"{paid:>7.1f}bps"))
+    return lines
+
+
 def _deflated_block(metrics: dict[str, dict], n_trials: int, caveat: str,
                     lead: str) -> list[str]:
     """The multiple-testing correction, and what it does not cover.
@@ -73,7 +95,7 @@ def run_header(cfg, killed_warning: str = "") -> str:
                     f"{cfg.data.start}..{cfg.data.end}")
     lines.append(f"label={cfg.label.kind}(h={cfg.label.horizon}) "
                  f"model={cfg.model.kind} "
-                 f"cost={cfg.cost.fee_bps + cfg.cost.slippage_bps:.0f}bps/side "
+                 f"cost={_per_side(cfg.cost)} "
                  f"min_hold={cfg.sizing.min_hold}")
     lines += _warning_block(killed_warning)
     return "\n".join(lines)
@@ -83,6 +105,7 @@ def run_body(result: RunResult) -> str:
     """Results table, deflated Sharpe, and what the numbers do not prove."""
     lines = _banner("RESULTS (out-of-sample only)")
     lines.append(format_table(result.metrics))
+    lines += _impact_block(result.cfg.cost, result.metrics)
     lines += _deflated_block(
         result.metrics, result.n_trials, result.trials_caveat,
         f"Deflated Sharpe (adjusted for {result.n_trials:,} variants tried "
@@ -171,6 +194,10 @@ def budget_body(result: BudgetResult) -> str:
         "achieve, no amount of feature engineering will save the strategy — the",
         "costs are structurally larger than the signal.",
     ]
+    if cfg.cost.impact_coef > 0:
+        lines += ["",
+                  "Impact (cost.impact_coef) is NOT in these tables. They use the "
+                  "flat rate,", "so the real hurdle is higher."]
     return "\n".join(lines)
 
 
@@ -505,6 +532,7 @@ def xsec_body(result: XsecResult) -> str:
                      f"apply here — a long/short book is 100% each\nway by "
                      f"construction. {_margin_rule(cfg)}")
 
+    lines += _impact_block(cfg.cost, result.books)
     lines += _deflated_block(
         result.books, result.n_trials, result.trials_caveat,
         f"Deflated Sharpe (adjusted for {result.n_trials:,} variants across the "
@@ -520,13 +548,16 @@ def xsec_body(result: XsecResult) -> str:
 
     lines += ["", "--- cost sensitivity " + "-" * 55,
               f"The config charges "
-              f"{cfg.cost.fee_bps + cfg.cost.slippage_bps:.0f}bps/side. That is "
+              f"{_per_side(cfg.cost)}. That is "
               f"about right for BTC perps and\nfiction for thin alts — which is "
               f"exactly what this book shorts.", ""]
     lines.append(_cost_table(result))
     lines += ["",
               "  (Sharpe. If the model's column decays fast while static holds up,",
               "   the durable part of the result needs no model.)"]
+    if cfg.cost.impact_coef > 0:
+        lines += ["  (The slip column is the flat part. Impact is charged on top "
+                  "of it in every row.)"]
 
     if result.verification is not None:
         lines.append(format_verification(result.verification, panel))

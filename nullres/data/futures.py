@@ -40,7 +40,12 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from nullres.data.cache import read_parquet_or_discard, write_parquet_atomic
+from nullres.data.cache import (
+    is_remembered_absence,
+    read_parquet_or_discard,
+    remember_absence,
+    write_parquet_atomic,
+)
 from nullres.errors import DataUnavailableError
 
 log = logging.getLogger(__name__)
@@ -58,13 +63,18 @@ METRIC_COLS = {
 }
 
 
-def _get(url: str, session: requests.Session | None = None, timeout: int = 45):
+def _request(url: str, session: requests.Session | None = None, timeout: int = 45):
+    """The raw response, or None on a network error. The caller reads the status."""
     getter = session.get if session else requests.get
     try:
-        resp = getter(url, timeout=timeout)
+        return getter(url, timeout=timeout)
     except requests.RequestException:
         return None
-    return resp if resp.status_code == 200 else None
+
+
+def _get(url: str, session: requests.Session | None = None, timeout: int = 45):
+    resp = _request(url, session, timeout)
+    return resp if resp is not None and resp.status_code == 200 else None
 
 
 def _read_zip_csv(content: bytes) -> pd.DataFrame:
@@ -96,8 +106,13 @@ def load_funding(symbol: str, start: str, end: str, cache_dir: str = "data",
             if hit is not None:
                 parts.append(hit)
                 continue
-        resp = _get(f"{FUNDING_URL}/{symbol}/{symbol}-fundingRate-{month}.zip")
-        if resp is None:
+        if is_remembered_absence(cached):
+            continue
+        resp = _request(f"{FUNDING_URL}/{symbol}/{symbol}-fundingRate-{month}.zip")
+        if resp is None or resp.status_code != 200:
+            # Only a confirmed 404 is remembered; timeouts and 5xx are retried next run.
+            if resp is not None and resp.status_code == 404:
+                remember_absence(cached, month)
             if verbose:
                 log.info("  funding miss %s", month)
             continue

@@ -41,10 +41,13 @@ Simplifications, all worth remembering:
   - Whatever a real liquidation would have left over is not returned.
   - Funding is charged only when the caller supplies it. The panel does; the
     single-asset path does not.
+  - Slippage is one flat rate for every coin and any size, unless
+    `cost.impact_coef` is set. Then thin coins and larger orders cost more, by
+    the square-root model in `backtest.impact`.
 
-Not modelled at all: partial fills, order book depth (it assumes your size is
-small enough not to move the market), auto-deleveraging, exchange downtime, and
-the fact that slippage is worst exactly when your signal is strongest.
+Not modelled at all: partial fills, the order book itself, auto-deleveraging,
+exchange downtime, and the fact that slippage is worst exactly when your signal
+is strongest.
 """
 
 from __future__ import annotations
@@ -54,6 +57,9 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from nullres.backtest.impact import (
+    impact_scale, infer_bars_per_day, trailing_liquidity,
+)
 from nullres.config import MarginConfig
 
 # What a dead account is worth. Zero is the honest number, but everything
@@ -73,7 +79,12 @@ class BacktestResult:
     #: Gross notional still open at the END of each bar, as a multiple of
     #: equity: what getting out there would take. See `restrict`.
     open_notional: pd.Series | None = None
-    cost_rate: float = 0.0     # fee + slippage per unit traded
+    cost_rate: float = 0.0     # fee + flat slippage per unit traded
+    slippage_rate: float = 0.0          # the flat slippage alone
+    #: Size-dependent slippage, as a fraction of equity: what each bar's trades
+    #: paid, and what closing `open_notional` would. None when it is off.
+    impact: pd.Series | None = None
+    closing_impact: pd.Series | None = None
     #: The bar whose return is the total loss, or None. Like every row here it
     #: is labelled by its decision, so the event is inside the bar after it.
     liquidated_at: pd.Timestamp | None = None
@@ -86,6 +97,17 @@ class BacktestResult:
     def total_cost(self) -> float:
         return float(self.cost.sum())
 
+    @property
+    def paid_slippage_bps(self) -> float | None:
+        """Average slippage per side over everything traded, flat part included.
+
+        None when nothing traded, or when impact is off and it is the flat rate.
+        """
+        traded = float(self.turnover.sum())
+        if self.impact is None or traded <= 0:
+            return None
+        return 1e4 * (self.slippage_rate + float(self.impact.sum()) / traded)
+
 
 def simulate(index: pd.Index, target: np.ndarray, log_ret: np.ndarray,
              cost_cfg, margin: MarginConfig | None = None,
@@ -93,7 +115,8 @@ def simulate(index: pd.Index, target: np.ndarray, log_ret: np.ndarray,
              adverse_up: np.ndarray | None = None,
              adverse_down: np.ndarray | None = None,
              rebalance: np.ndarray | None = None,
-             signed: bool = False) -> BacktestResult:
+             signed: bool = False,
+             impact: np.ndarray | None = None) -> BacktestResult:
     """The accounting behind both `backtest` and `crosssec.backtest_panel`.
 
     Every array is (bars x assets) and row t describes the holding period of
@@ -112,6 +135,8 @@ def simulate(index: pd.Index, target: np.ndarray, log_ret: np.ndarray,
         rebalance: True on bars where the book is reset to target although the
             target did not change.
         signed: report `position` as net rather than gross notional.
+        impact: `impact.impact_scale` at the close of t. Trading |dw| of an
+            asset costs |dw| x (flat rate + impact x sqrt(|dw|)).
 
     There is no loop over bars. Between two trades the whole account scales
     with the equity it started from, so each stretch can be computed as if it
@@ -124,6 +149,9 @@ def simulate(index: pd.Index, target: np.ndarray, log_ret: np.ndarray,
     n = len(target)
     if n == 0:
         raise ValueError("no bars to backtest")
+    # A NaN here would make the ruin check false and the cost unreadable.
+    if impact is not None and not (np.isfinite(impact) & (impact >= 0)).all():
+        raise ValueError("impact must be finite and non-negative")
 
     traded = np.ones(n, dtype=bool)
     traded[1:] = (target[1:] != target[:-1]).any(axis=1)
@@ -158,8 +186,18 @@ def simulate(index: pd.Index, target: np.ndarray, log_ret: np.ndarray,
         # rate^2, and ignoring it overstates the cost.
         held = np.zeros_like(target)
         held[1:] = closed[:-1] / equity_close[:-1, None]
-        turnover = np.where(traded, np.abs(target - held).sum(axis=1), 0.0)
+        size = np.abs(target - held)
+        turnover = np.where(traded, size.sum(axis=1), 0.0)
         kept = 1.0 - rate * turnover
+        if impact is not None:
+            size = size[traded]
+            impact_paid = np.zeros(n)
+            impact_paid[traded] = (impact[traded] * size * np.sqrt(size)).sum(axis=1)
+            kept -= impact_paid
+            # Getting out after bar t is a trade of bar t+1, at its liquidity.
+            size = np.abs(closed) / equity_close[:, None]
+            following = np.minimum(np.arange(n) + 1, n - 1)
+            closing_impact = (impact[following] * size * np.sqrt(size)).sum(axis=1)
 
         dead = ((kept <= 0) | (equity_marked <= 0)
                 | (equity_close <= maintenance * gross_close))
@@ -178,6 +216,12 @@ def simulate(index: pd.Index, target: np.ndarray, log_ret: np.ndarray,
         position = size / equity_open
         open_notional = gross_close / equity_close
 
+    per_bar = [gross, cost, turnover, position, open_notional]
+    closing = [open_notional]
+    if impact is not None:
+        per_bar += [impact_paid, closing_impact]
+        closing.append(closing_impact)
+
     ruin = int(np.argmax(dead)) if dead.any() else None
     if ruin is not None:
         before = float((gross[:ruin] - cost[:ruin]).sum())      # log equity
@@ -189,8 +233,9 @@ def simulate(index: pd.Index, target: np.ndarray, log_ret: np.ndarray,
             gross[ruin] = lost + cost[ruin]
         else:                                    # the fee alone was the ruin
             cost[ruin], gross[ruin] = -lost, 0.0
-        open_notional[ruin] = 0.0
-        for series in (gross, cost, turnover, position, open_notional):
+        for series in closing:                   # nothing is left to close
+            series[ruin] = 0.0
+        for series in per_bar:
             series[ruin + 1:] = 0.0
 
     net = gross - cost
@@ -203,6 +248,10 @@ def simulate(index: pd.Index, target: np.ndarray, log_ret: np.ndarray,
         cost=pd.Series(cost, index=index),
         open_notional=pd.Series(open_notional, index=index),
         cost_rate=rate,
+        slippage_rate=cost_cfg.slippage_bps / 10_000.0,
+        impact=None if impact is None else pd.Series(impact_paid, index=index),
+        closing_impact=(None if impact is None
+                        else pd.Series(closing_impact, index=index)),
         liquidated_at=None if ruin is None else index[ruin],
     )
 
@@ -212,7 +261,8 @@ def backtest(bars: pd.DataFrame, position: pd.Series, cost_cfg,
     """Run the position series against the bars and charge realistic costs.
 
     `position` is a target: it is traded to when it changes and then left to
-    drift. Funding is not charged, since these bars are spot.
+    drift. Funding is not charged, since these bars are spot. With
+    `cost.impact_coef` set, liquidity is measured on the same bars.
     """
     if not position.index.equals(bars.index):
         raise ValueError("position and bars must share an index")
@@ -226,11 +276,18 @@ def backtest(bars: pd.DataFrame, position: pd.Series, cost_cfg,
         move = (bars[column] / bars["open"] - 1.0).shift(-1).fillna(0.0)
         return move.to_numpy(dtype="float64")[:, None]
 
+    scale = None
+    if cost_cfg.impact_coef > 0:
+        known = trailing_liquidity(bars, infer_bars_per_day(bars.index))
+        scale = impact_scale(known["adv_usd"], known["sigma_day"], cost_cfg)
+        scale = scale.to_numpy()[:, None]
+
     return simulate(
         bars.index,
         position.astype("float64").fillna(0.0).to_numpy()[:, None],
         fwd.to_numpy()[:, None], cost_cfg, margin,
         adverse_up=excursion("high"), adverse_down=excursion("low"), signed=True,
+        impact=scale,
     )
 
 
@@ -256,10 +313,10 @@ def restrict(result: BacktestResult, mask) -> BacktestResult:
     single trade for a round trip.
 
     What is charged is closing the notional actually open by then, at the
-    configured rate, on the final in-window bar. Copying the cost of the next
-    bar instead would also bill the window for that bar's funding and for
-    whatever was opened next, and would bill nothing for a book that carries on
-    past the window. The RETURN of the next bar stays outside — you pay to
+    configured rate plus each asset's own impact, on the final in-window bar.
+    Copying the cost of the next bar instead would also bill the window for that
+    bar's funding and for whatever was opened next, and would bill nothing for a
+    book that carries on past the window. The RETURN of the next bar stays outside — you pay to
     leave, you do not earn the bar you left in. When the window runs to the end
     of the frame there is no following bar to close on and nothing is charged.
 
@@ -271,6 +328,7 @@ def restrict(result: BacktestResult, mask) -> BacktestResult:
     selected = np.flatnonzero(np.asarray(mask, dtype=bool))
     r, gross = result.returns[mask], result.gross[mask]
     turnover, cost = result.turnover[mask], result.cost[mask]
+    impact = None if result.impact is None else result.impact[mask]
     liquidated_at = result.liquidated_at
 
     if selected.size and liquidated_at is not None:
@@ -286,8 +344,14 @@ def restrict(result: BacktestResult, mask) -> BacktestResult:
             and result.open_notional is not None):
         closing = float(result.open_notional.iloc[selected[-1]])
         if closing > 0:
+            fee = result.cost_rate * closing
+            if impact is not None:
+                extra = float(result.closing_impact.iloc[selected[-1]])
+                fee += extra
+                impact = impact.copy()
+                impact.iloc[-1] += extra
             # Floored, because leverage near 1/rate could owe more than it has.
-            exit_cost = -np.log(max(1.0 - result.cost_rate * closing, RUIN_EQUITY))
+            exit_cost = -np.log(max(1.0 - fee, RUIN_EQUITY))
             r, turnover, cost = r.copy(), turnover.copy(), cost.copy()
             turnover.iloc[-1] += closing
             cost.iloc[-1] += exit_cost
@@ -303,6 +367,10 @@ def restrict(result: BacktestResult, mask) -> BacktestResult:
         open_notional=(None if result.open_notional is None
                        else result.open_notional[mask]),
         cost_rate=result.cost_rate,
+        slippage_rate=result.slippage_rate,
+        impact=impact,
+        closing_impact=(None if result.closing_impact is None
+                        else result.closing_impact[mask]),
         liquidated_at=liquidated_at,
     )
 

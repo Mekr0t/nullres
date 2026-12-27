@@ -22,13 +22,14 @@ from __future__ import annotations
 
 import copy
 import logging
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from nullres import audit as audit_mod
-from nullres.config import CostConfig, RunConfig
+from nullres.config import RunConfig
 from nullres.errors import ConfigError
 from nullres.data import load_auxiliary, load_bars
 from nullres.pipeline import (
@@ -59,6 +60,13 @@ COST_LEVELS = (25.0, 50.0, 100.0)
 # What the ledger keeps about each strategy or book.
 LEDGER_METRICS = ("total_return", "sharpe", "max_dd", "t_stat", "n_trades",
                   "deflated_sharpe", "liquidated")
+
+
+def _for_ledger(metrics: dict[str, Any]) -> dict[str, Any]:
+    kept = {k: metrics[k] for k in LEDGER_METRICS}
+    if "paid_slippage_bps" in metrics:           # size-dependent slippage was on
+        kept["paid_slippage_bps"] = metrics["paid_slippage_bps"]
+    return kept
 
 
 def _changed(**params: tuple[Any, Any]) -> dict[str, Any]:
@@ -212,7 +220,7 @@ def run(cfg: RunConfig, n_trials: int | None = None, ablate: str | None = None,
     record_obj = _record(cfg, "run", variants=len(metrics), enabled=record,
                          args=args, metrics={
         "n_trials_used": n_trials,
-        **{name: {k: m[k] for k in LEDGER_METRICS}
+        **{name: _for_ledger(m)
            for name, m in metrics.items()},
     })
     return RunResult(cfg=cfg, metrics=metrics, n_trials=n_trials,
@@ -566,7 +574,7 @@ def xsec(cfg: RunConfig, symbols: list[str] | None = None,
             "n_features": int(panel.features.shape[1]),
             "mean_auc": float(np.nanmean([r["auc"] for r in reports])),
             "n_trials_used": n_trials,
-            **{name: {k: m[k] for k in LEDGER_METRICS}
+            **{name: _for_ledger(m)
                for name, m in results.items()},
         })
     return XsecResult(
@@ -588,13 +596,15 @@ def _cost_sensitivity(cfg, panel, positions, ks, oos_mask, oos_times,
 
     The book makes its money shorting thin alts, and the difference between
     8bps and 60bps all-in is the difference between 239x and nothing.
+
+    Only the flat part is swept. Impact, if configured, is added in every row.
     """
     from nullres.backtest.metrics import summarize
     from nullres.crosssec import backtest_panel, benchmarks
 
     rows = []
     for slip in (cfg.cost.slippage_bps, *COST_LEVELS):
-        trial_cost = CostConfig(fee_bps=cfg.cost.fee_bps, slippage_bps=float(slip))
+        trial_cost = replace(cfg.cost, slippage_bps=float(slip))
         row: dict[str, Any] = {"slippage_bps": float(slip)}
         dead: list[str] = []
         for k in ks:

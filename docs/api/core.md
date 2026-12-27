@@ -8,6 +8,10 @@ model from seeing its own answer.
 
 ::: nullres.backtest.engine
 
+## Size-dependent slippage
+
+::: nullres.backtest.impact
+
 ## Metrics
 
 ::: nullres.backtest.metrics

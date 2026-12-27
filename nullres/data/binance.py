@@ -15,7 +15,12 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from nullres.data.cache import read_parquet_or_discard, write_parquet_atomic
+from nullres.data.cache import (
+    is_remembered_absence,
+    read_parquet_or_discard,
+    remember_absence,
+    write_parquet_atomic,
+)
 from nullres.errors import ConfigError, DataUnavailableError
 
 log = logging.getLogger(__name__)
@@ -38,7 +43,13 @@ KEEP = ["open", "high", "low", "close", "volume", "trades"]
 
 def fetch_month(symbol: str, interval: str, month: str, cache_dir: str = "data",
                 retries: int = 3, market: str = "spot") -> pd.DataFrame | None:
-    """Return one month of klines, from cache when present. None if unavailable."""
+    """Return one month of klines, from cache when present. None if unavailable.
+
+    A month that returned HTTP 404 after it had ended is remembered as an empty
+    `.missing` marker, so later runs skip it without a request. The parquet
+    always wins over a marker. To forget markers, delete the `*.missing` files
+    in the cache directory.
+    """
     cache = Path(cache_dir)
     cache.mkdir(parents=True, exist_ok=True)
     # Futures files are namespaced so spot and perp bars never collide in cache.
@@ -48,6 +59,8 @@ def fetch_month(symbol: str, interval: str, month: str, cache_dir: str = "data",
         hit = read_parquet_or_discard(cached)
         if hit is not None:
             return hit
+    if is_remembered_absence(cached):
+        return None
 
     if market not in MARKET_URLS:
         raise ConfigError(f"unknown market {market!r}; choose from {sorted(MARKET_URLS)}")
@@ -66,6 +79,7 @@ def fetch_month(symbol: str, interval: str, month: str, cache_dir: str = "data",
         if resp.status_code == 404:
             # Month predates the listing or is not yet published. Not an error.
             log.info("  miss %s (404)", month)
+            remember_absence(cached, month)
             return None
         if resp.status_code != 200:
             if attempt == retries - 1:

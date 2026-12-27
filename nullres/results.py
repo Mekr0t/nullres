@@ -240,7 +240,7 @@ class XsecResult:
     positions: dict[int, pd.DataFrame] = field(default_factory=dict)
     stability: pd.DataFrame | None = None
     stability_k: int | None = None
-    #: Sharpe by slippage level; one row per bps, one column per book, plus
+    #: Sharpe by flat slippage level; one row per bps, one column per book, plus
     #: `liquidated`, the books that died at that level.
     cost_sensitivity: pd.DataFrame | None = None
     n_trials: int = 1

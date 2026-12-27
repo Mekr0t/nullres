@@ -9,6 +9,7 @@ not in a function default.
 
 from __future__ import annotations
 
+import math
 import tomllib
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
@@ -83,7 +84,26 @@ class ModelConfig:
 @dataclass
 class CostConfig:
     fee_bps: float = 10.0            # Binance spot taker, one side
-    slippage_bps: float = 2.0        # one side
+    slippage_bps: float = 2.0        # one side, flat: the half-spread
+    # Extra slippage that grows with order size and shrinks with liquidity:
+    #   impact_coef * daily volatility * sqrt(order USD / daily volume USD)
+    # 0 switches it off. Estimates in the literature are typically around 1.
+    # See `backtest.impact`.
+    impact_coef: float = 0.0
+    # What an order of 1.0x equity is worth. Fixed for the whole backtest:
+    # orders do not grow with the profits. Has no effect while impact is off.
+    capital_usd: float = 100_000.0
+
+    def __post_init__(self) -> None:
+        # As floats, so that `1` and `1.0` in a config are one experiment.
+        self.impact_coef = float(self.impact_coef)
+        self.capital_usd = float(self.capital_usd)
+        if not 0.0 <= self.impact_coef < math.inf:
+            raise ConfigError(f"cost.impact_coef must be finite and not negative, "
+                              f"got {self.impact_coef}")
+        if not 0.0 < self.capital_usd < math.inf:
+            raise ConfigError(f"cost.capital_usd must be finite and positive, "
+                              f"got {self.capital_usd}")
 
 
 @dataclass

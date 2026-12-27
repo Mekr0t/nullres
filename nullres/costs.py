@@ -18,6 +18,9 @@ The result for hourly BTC is bracing. At 51% accuracy and 12bps a side, no
 holding period under several weeks breaks even. That is not pessimism, it is
 division, and it is why the honest baseline lost 100%: it was not a modelling
 failure, it was an arithmetic one.
+
+Slippage here is the flat `cost.slippage_bps`. If size-dependent impact
+(`cost.impact_coef`) is on, the real hurdle is higher than these numbers.
 """
 
 from __future__ import annotations

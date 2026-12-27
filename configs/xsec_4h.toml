@@ -69,6 +69,10 @@ seed = 0
 [cost]
 fee_bps = 5.0             # USD-M perp taker is cheaper than spot
 slippage_bps = 3.0        # but the alts in this universe are thinner
+impact_coef = 0.0         # > 0 adds slippage that grows with order size and with
+                          # illiquidity; about 1 is typical in the literature
+capital_usd = 100000.0    # account size that turns weights into orders; only
+                          # read when impact_coef > 0
 
 [sizing]
 long_entry = 0.56

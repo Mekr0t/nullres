@@ -115,6 +115,10 @@ def summarize(result, bars_per_year: int, n_trials: int = 1,
     active = r[result.position.abs() > 1e-12]
     hit_rate = float((active > 0).mean()) if len(active) else 0.0
 
+    # Only with size-dependent slippage on. Otherwise it is the configured rate.
+    slippage = ({} if result.impact is None
+                else {"paid_slippage_bps": result.paid_slippage_bps})
+
     return {
         "total_return": total,
         "cagr": cagr,
@@ -137,6 +141,7 @@ def summarize(result, bars_per_year: int, n_trials: int = 1,
         "hit_rate": hit_rate,
         "bars": n,
         "years": years,
+        **slippage,
     }
 
 
