@@ -107,7 +107,7 @@ class SweepResult:
     strategy: str
     entries: list[float]
     holds: list[int]
-    #: Long form, one row per cell: entry, hold, sharpe.
+    #: Long form, one row per cell: entry, hold, sharpe, liquidated.
     cells: pd.DataFrame
     record: RunRecord | None = None
 
@@ -196,7 +196,7 @@ class PanelVerification:
     survivors_auc: float | None      # None when no symbol delisted
     per_symbol: pd.DataFrame         # auc, accuracy, base_rate, n, lift
     delisted_share: float            # of ABSOLUTE P&L, deliberately not netted
-    contribution: pd.Series          # gross log P&L per symbol
+    contribution: pd.Series          # sum of weight x simple return, per symbol
     tail_curve: pd.DataFrame
     tail_census: dict
     concentration: dict | None = None
@@ -240,7 +240,8 @@ class XsecResult:
     positions: dict[int, pd.DataFrame] = field(default_factory=dict)
     stability: pd.DataFrame | None = None
     stability_k: int | None = None
-    #: Sharpe by slippage level; one row per bps, one column per book.
+    #: Sharpe by slippage level; one row per bps, one column per book, plus
+    #: `liquidated`, the books that died at that level.
     cost_sensitivity: pd.DataFrame | None = None
     n_trials: int = 1
     trials_caveat: str = ""

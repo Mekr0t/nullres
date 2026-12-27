@@ -103,12 +103,21 @@ def rewrite_after(bars, cut: int) -> dict[str, pd.DataFrame]:
             b.loc[after, ["open", "high", "low", "close"]].mul(shock, axis=0))
         b.loc[after, "volume"] *= rng.uniform(0.2, 5.0, after.sum())
         out[symbol] = b
-    # Dead immediately, dead a little later, and dropped from the top-N.
+    # Gone from the archive, dead but still printing bars, halted for a while a
+    # little later, and dropped from the top-N.
     out["AAAUSDT"] = out["AAAUSDT"].iloc[:cut + 1]
-    out["DDDUSDT"] = out["DDDUSDT"].iloc[:cut + 2]
-    out["BBBUSDT"] = out["BBBUSDT"].iloc[:cut + 6]
+    freeze(out, "DDDUSDT", cut + 1)
+    freeze(out, "BBBUSDT", cut + 6, cut + 40)
     demote(out, "FFFUSDT", cut)
     return out
+
+
+def freeze(bars, symbol: str, start: int, stop: int = N) -> None:
+    """What the archive prints when nothing trades: the last price, no volume."""
+    b = bars[symbol] = bars[symbol].copy()
+    price = [b.columns.get_loc(c) for c in ("open", "high", "low", "close")]
+    b.iloc[start:stop, price] = b["close"].iloc[start - 1]
+    b.iloc[start:stop, b.columns.get_loc("volume")] = 0.0
 
 
 def demote(bars, symbol: str, cut: int) -> None:
@@ -180,6 +189,13 @@ def test_nothing_before_a_cutoff_depends_on_anything_after_it(monkeypatch):
                                   after.ret_next.loc[TIMES[:cut - 1],
                                                      before.ret_next.columns],
                                   check_exact=True)
+    # So are funding and the range of the holding bar, and no further.
+    for name, last in (("funding", cut - 2), ("adverse_up", cut - 1),
+                       ("adverse_down", cut - 1)):
+        a, b = getattr(before, name), getattr(after, name)
+        pd.testing.assert_frame_equal(
+            a.loc[TIMES[:last + 1]], b.loc[TIMES[:last + 1], a.columns],
+            check_exact=True, obj=name)
 
 
 @pytest.mark.parametrize("fate", ["delists", "leaves the top-N"])
@@ -208,6 +224,73 @@ def test_a_doomed_candidate_is_still_ranked_and_held(monkeypatch, fate):
     pos = C.panel_positions(proba, panel, top_k=2, rebalance=1)
     assert (pos.loc[at_risk, "FFFUSDT"] > 0).all()
     assert (pos.loc[TIMES[last + HORIZON]:, "FFFUSDT"] == 0).all()
+
+
+def test_a_coin_that_stopped_trading_is_dead_whatever_the_archive_prints(
+        monkeypatch):
+    """Most delisted perps print flat zero-volume bars for months.
+
+    The book could hold one and earn an honest-looking 0% on it, and
+    `delisted` missed it because its last bar was recent.
+    """
+    bars = make_bars()
+    last = in_fold(1, 100)
+    freeze(bars, "CCCUSDT", last + 1)
+    printed = load(monkeypatch, bars)
+    bars["CCCUSDT"] = bars["CCCUSDT"].iloc[:last + 1]
+    absent = load(monkeypatch, bars)
+
+    # Same coin, same day, two ways of not trading: one treatment.
+    assert printed.delisted == absent.delisted == {}, "not 60 days ago yet"
+    for name in ("tradable", "ret_next", "features", "adverse_up", "adverse_down"):
+        pd.testing.assert_frame_equal(getattr(printed, name),
+                                      getattr(absent, name), check_exact=True)
+    assert printed.tradable["CCCUSDT"].iloc[last]
+    assert not printed.tradable["CCCUSDT"].iloc[last + 1:].any()
+    # Its place in the top-N is free again at once.
+    assert (printed.tradable.sum(axis=1).iloc[200:] == TOP_N).all()
+
+
+def test_delisted_is_dated_by_the_last_trade(monkeypatch):
+    bars = make_bars()
+    freeze(bars, "CCCUSDT", 300)                 # three months before the end
+    freeze(bars, "JUNKUSDT", 1)
+    bars["JUNKUSDT"].iloc[0, bars["JUNKUSDT"].columns.get_loc("volume")] = 0.0
+    panel = load(monkeypatch, bars, top_n=None)
+    assert panel.delisted == {"CCCUSDT": TIMES[299]}
+    assert "JUNKUSDT" not in panel.symbols, "it never traded at all"
+
+
+def test_a_halted_coin_cannot_be_traded_but_keeps_its_price(monkeypatch):
+    bars = make_bars()
+    freeze(bars, "CCCUSDT", 600, 603)
+    panel = load(monkeypatch, bars, top_n=None)
+    alive, ret = panel.tradable["CCCUSDT"], panel.ret_next["CCCUSDT"]
+    assert alive.iloc[599] and alive.iloc[603] and not alive.iloc[600:603].any()
+
+    b = bars["CCCUSDT"]
+    assert ret.iloc[598] == pytest.approx(
+        np.log(b["close"].iloc[599] / b["open"].iloc[599]))
+    assert ret.iloc[599] == 0.0 and ret.iloc[600:603].isna().all()
+
+
+def test_the_panel_carries_real_settlements_and_the_range_of_the_holding_bar(
+        monkeypatch):
+    bars = make_bars()
+    panel = load(monkeypatch, bars)
+    for symbol in ("BTCUSDT", "DDDUSDT"):
+        raw = make_aux(symbol)[0]["funding_rate"]
+        met = raw[(raw.index > TIMES[1]) & (raw.index <= TIMES[-1])]
+        assert panel.funding[symbol].sum() == pytest.approx(met.sum(), abs=1e-15)
+        # 8h settlements on 4h bars: one at the exit of every other row.
+        assert panel.funding[symbol].iloc[0] == raw[TIMES[2]]
+        assert panel.funding[symbol].iloc[1] == 0.0
+
+        b = bars[symbol]
+        assert panel.adverse_up[symbol].iloc[10] == pytest.approx(
+            b["high"].iloc[11] / b["open"].iloc[11] - 1)
+        assert panel.adverse_down[symbol].iloc[10] == pytest.approx(
+            b["low"].iloc[11] / b["open"].iloc[11] - 1)
 
 
 @pytest.mark.parametrize("side", [1.0, -1.0])
@@ -356,3 +439,28 @@ def test_survivors_only_control_keeps_the_masks_aligned(monkeypatch):
     assert "CCCUSDT" not in seen[0].tradable.columns
     assert list(seen[0].tradable.columns) == list(seen[0].ret_next.columns)
     assert seen[1].tradable.equals(panel.tradable)
+
+
+def test_a_liquidation_reaches_the_report_and_the_ledger(monkeypatch, tmp_path):
+    """`api.xsec` end to end: config in, a dead book visible at every exit."""
+    import json
+
+    from nullres import api, report
+
+    panel = load(monkeypatch, make_bars())
+    monkeypatch.setattr(C, "load_panel", lambda *a, **k: panel)
+    monkeypatch.chdir(tmp_path)
+    cfg = make_cfg()
+    cfg.margin.maintenance_rate = 0.6            # 2x gross cannot carry this
+    result = api.xsec(cfg, symbols=SYMBOLS, top_k=2, rebalance=7, verbose=False)
+
+    assert result.books["btc_only"]["liquidated"] is None
+    when = result.books["longshort_k2"]["liquidated"]
+    assert when is not None and result.books["longshort_k2"]["total_return"] == -1.0
+    text = report.xsec_body(result)
+    assert f"LIQUIDATED: longshort_k2 on {when:%Y-%m-%d %H:%M}" in text
+    assert "LIQUIDATED at 2bps" in text and "60.0% of gross notional" in text
+
+    record = json.loads(next((tmp_path / "runs").glob("*.json")).read_text())
+    assert record["metrics"]["longshort_k2"]["liquidated"] == str(when)
+    assert record["metrics"]["btc_only"]["liquidated"] is None

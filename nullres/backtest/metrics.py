@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats as sps
 
-from nullres.backtest.engine import restrict
+from nullres.backtest.engine import RUIN_EQUITY, restrict
 from nullres.errors import InsufficientDataError
 
 
@@ -38,6 +38,11 @@ def summarize(result, bars_per_year: int, n_trials: int = 1,
             `sqrt(fraction in-window)` — see `engine.restrict`. It also fixes
             `n_obs` for the deflation term, which otherwise counts training
             bars the strategy never traded.
+
+    A liquidated account reports -100%, whenever in the sample it died, and
+    `liquidated` says when. Its volatility, Sharpe and t-statistic are computed
+    with the loss entered at `RUIN_EQUITY`, so they are finite and negative but
+    their size is a convention; read the date, not the ratio.
     """
     if mask is not None:
         result = restrict(result, mask)
@@ -66,6 +71,15 @@ def summarize(result, bars_per_year: int, n_trials: int = 1,
     ann_vol = float(r.std() * np.sqrt(bars_per_year))
     sharpe = float(r.mean() / r.std() * np.sqrt(bars_per_year)) if r.std() > 0 else 0.0
 
+    # Nothing left is nothing left: no early gain and no rounding of the floor
+    # softens it. The Sharpe needs help only where the loss is all there is, in
+    # a window too short to have a variance; a lone loss in n bars scores this.
+    dead = result.liquidated_at is not None
+    if dead:
+        total = cagr = -1.0
+        if not sharpe < 0:
+            sharpe = -float(np.sqrt(bars_per_year / n))
+
     # Downside deviation is the root-mean-square of the NEGATIVE part taken
     # over every observation — sqrt(mean(min(r,0)^2)) — not the standard
     # deviation of the losing bars alone. The difference is not cosmetic and it
@@ -78,7 +92,7 @@ def summarize(result, bars_per_year: int, n_trials: int = 1,
                if downside_dev > 0 else 0.0)
 
     dd = _drawdown(equity)
-    max_dd = float(dd.min())
+    max_dd = -1.0 if dead else float(dd.min())
     calmar = float(cagr / abs(max_dd)) if max_dd < 0 else 0.0
 
     # Is the mean return distinguishable from zero at all?
@@ -96,9 +110,8 @@ def summarize(result, bars_per_year: int, n_trials: int = 1,
     # leverage — and it is the one that tells you margin is involved.
     gross_exposure = float(result.position.abs().mean())
     peak_exposure = float(result.position.abs().max())
-    # The engine sets gross = position * fwd, so returns[t] is earned by
-    # position[t] — not position[t-1]. Masking on a shifted position asked
-    # whether the WRONG bar was in the market.
+    # returns[t] is earned by position[t] — not position[t-1]. Masking on a
+    # shifted position asked whether the WRONG bar was in the market.
     active = r[result.position.abs() > 1e-12]
     hit_rate = float((active > 0).mean()) if len(active) else 0.0
 
@@ -116,6 +129,7 @@ def summarize(result, bars_per_year: int, n_trials: int = 1,
         "gross_return": gross_total,
         "cost_drag": float(1 - np.exp(-cost_log)),
         "n_trades": result.n_trades,
+        "liquidated": result.liquidated_at,
         "turnover_per_year": float(result.turnover.sum() / years) if years > 0 else 0.0,
         "exposure": exposure,
         "gross_exposure": gross_exposure,
@@ -175,8 +189,14 @@ def by_period(result, bars_per_year: int, mask: pd.Series | None = None,
             of one month, and annualising it produced a buy & hold Sharpe of
             -4.68 off two trades — a number with no meaning that nonetheless
             counted as a full observation in the stability verdict.
+
+    A liquidated account is dead in every later period too. Those carry the
+    total loss as well: skipped as inactive, they would be scored as years the
+    strategy wisely sat out. The period the account died in is always reported,
+    however short: `min_coverage` guards against annualising a few quiet bars,
+    and a liquidation is not one of those.
     """
-    r = result.returns
+    r, died = result.returns, result.liquidated_at
     turnover = result.turnover
     if mask is not None:
         r, turnover = r[mask], turnover[mask]
@@ -185,9 +205,17 @@ def by_period(result, bars_per_year: int, mask: pd.Series | None = None,
 
     rows = []
     for period, chunk in r.groupby(pd.Grouper(freq=freq)):
-        if len(chunk) < 2 or chunk.std() == 0:
+        died_here = died is not None and died in chunk.index
+        if len(chunk) < 2 and not died_here:
             continue
-        if full_period_bars and len(chunk) < min_coverage * full_period_bars:
+        ruined = died is not None and died <= chunk.index[-1]
+        if ruined and not died_here:
+            chunk = chunk.copy()
+            chunk.iloc[0] = np.log(RUIN_EQUITY)
+        if chunk.std() == 0:
+            continue
+        if (full_period_bars and not died_here
+                and len(chunk) < min_coverage * full_period_bars):
             continue
 
         # A period the strategy sat out is not a period it performed badly in.
@@ -197,15 +225,19 @@ def by_period(result, bars_per_year: int, mask: pd.Series | None = None,
         # -1.00 off a book that did nothing. `min_coverage` already guards the
         # partial-period version of this; this guards the inactive one.
         active = chunk[chunk.abs() > 1e-12]
-        if len(active) < max(2, 0.01 * len(chunk)):
+        if not ruined and len(active) < max(2, 0.01 * len(chunk)):
             continue
 
         trades = int((turnover.loc[chunk.index] > 1e-12).sum())
+        # One ruinous bar among n flat ones has mean/std = -1/sqrt(n), which is
+        # what a single bar on its own, having no std, is scored at.
+        ratio = chunk.mean() / chunk.std() if len(chunk) > 1 else -1.0
         rows.append({
             "period": str(period)[:4] if freq.startswith("Y") else str(period)[:10],
             "bars": len(chunk),
-            "total_return": float(np.exp(chunk.sum()) - 1.0),
-            "sharpe": float(chunk.mean() / chunk.std() * np.sqrt(bars_per_year)),
+            "total_return": (-1.0 if ruined
+                             else float(np.exp(chunk.sum()) - 1.0)),
+            "sharpe": float(ratio * np.sqrt(bars_per_year)),
             "n_trades": trades,
         })
     return pd.DataFrame(rows)
@@ -232,7 +264,11 @@ def _pct_or_sci(v: float) -> str:
 
 
 def format_table(rows: dict[str, dict]) -> str:
-    """Render {strategy_name: metrics} as a fixed-width comparison table."""
+    """Render {strategy_name: metrics} as a fixed-width comparison table.
+
+    Liquidated books are named under it. In the table itself a total loss is one
+    more negative number.
+    """
     name_w = max([len(k) for k in rows] + [8]) + 2
     head = f"{'strategy':<{name_w}}" + "".join(
         f"{label:>{w}}" for _, label, w, _ in COLUMNS
@@ -243,4 +279,10 @@ def format_table(rows: dict[str, dict]) -> str:
             f"{fmt(m.get(key, 0.0)):>{w}}" for key, _, w, fmt in COLUMNS
         )
         lines.append(f"{name:<{name_w}}" + cells)
+    dead = [(name, m["liquidated"]) for name, m in rows.items()
+            if m.get("liquidated") is not None]
+    if dead:
+        lines.append("")
+        lines += [f"LIQUIDATED: {name} on {when:%Y-%m-%d %H:%M}. The account was "
+                  f"lost and never traded again." for name, when in dead]
     return "\n".join(lines)

@@ -493,7 +493,9 @@ reassurance: >+65% four-hour moves occur 4 times in the 350,692 symbol-bars this
 book could observe, and it held 13,818 short-name-bars, so the expected number
 of hits is **0.16**. Observing zero is what chance predicts. One UNFI-type event
 (+274% in 4h) against the -1.00 weight a k=2 book reaches when a short leg
-delists is -274% of capital, and the engine models no margin at all.
+delists is -274% of capital, and the engine models no margin at all. (It does
+now; this entry was measured before that. See
+[03 — Costs](03-costs.md#what-a-position-earns).)
 
 **Lesson:** the strongest signal in the project, verified clean from five
 directions, and it still loses to arithmetic. Cost sensitivity is not a

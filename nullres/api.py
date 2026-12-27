@@ -56,6 +56,10 @@ TRANSFER_SYMBOLS = ("ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT")
 # which is exactly what a wide long/short book shorts.
 COST_LEVELS = (25.0, 50.0, 100.0)
 
+# What the ledger keeps about each strategy or book.
+LEDGER_METRICS = ("total_return", "sharpe", "max_dd", "t_stat", "n_trades",
+                  "deflated_sharpe", "liquidated")
+
 
 def _changed(**params: tuple[Any, Any]) -> dict[str, Any]:
     """The (value, default) pairs that differ, ready for the run fingerprint.
@@ -208,8 +212,7 @@ def run(cfg: RunConfig, n_trials: int | None = None, ablate: str | None = None,
     record_obj = _record(cfg, "run", variants=len(metrics), enabled=record,
                          args=args, metrics={
         "n_trials_used": n_trials,
-        **{name: {k: m[k] for k in ("total_return", "sharpe", "max_dd", "t_stat",
-                                    "n_trades", "deflated_sharpe")}
+        **{name: {k: m[k] for k in LEDGER_METRICS}
            for name, m in metrics.items()},
     })
     return RunResult(cfg=cfg, metrics=metrics, n_trials=n_trials,
@@ -282,7 +285,8 @@ def sweep(cfg: RunConfig, strategy: str, entries=None, holds=None,
             trial.sizing.min_hold = hold
             res = run_pipeline(trial, verbose=False, ctx=ctx)
             rows.append({"entry": entry, "hold": hold,
-                         "sharpe": res[strategy]["sharpe"]})
+                         "sharpe": res[strategy]["sharpe"],
+                         "liquidated": res[strategy]["liquidated"]})
 
     cells = pd.DataFrame(rows)
     record_obj = _record(cfg, "sweep", notes=f"strategy={strategy}",
@@ -514,7 +518,8 @@ def xsec(cfg: RunConfig, symbols: list[str] | None = None,
         width = top_n or len(panel.symbols)
         ks = (2, 3, 4) if width < 12 else (2, 5, 10, 15)
 
-    books = benchmarks(panel, cfg.cost, oos_times, rebalance=rebalance)
+    books = benchmarks(panel, cfg.cost, oos_times, rebalance=rebalance,
+                       margin=cfg.margin)
     if n_trials is None:
         n_trials = trials_so_far(cfg, extra=len(books) + len(ks),
                                  command="xsec", args=args)
@@ -535,7 +540,8 @@ def xsec(cfg: RunConfig, symbols: list[str] | None = None,
 
     stability = stability_k = None
     for k in ks:
-        result = backtest_panel(positions[k], panel, cfg.cost)
+        result = backtest_panel(positions[k], panel, cfg.cost,
+                                rebalance=rebalance, margin=cfg.margin)
         results[f"longshort_k{k}"] = summarize(
             result, cfg.data.bars_per_year, n_trials=n_trials, mask=oos_mask)
         if stability is None:
@@ -560,8 +566,7 @@ def xsec(cfg: RunConfig, symbols: list[str] | None = None,
             "n_features": int(panel.features.shape[1]),
             "mean_auc": float(np.nanmean([r["auc"] for r in reports])),
             "n_trials_used": n_trials,
-            **{name: {k: m[k] for k in ("total_return", "sharpe", "max_dd",
-                                        "t_stat", "n_trades", "deflated_sharpe")}
+            **{name: {k: m[k] for k in LEDGER_METRICS}
                for name, m in results.items()},
         })
     return XsecResult(
@@ -579,6 +584,8 @@ def _cost_sensitivity(cfg, panel, positions, ks, oos_mask, oos_times,
                       rebalance) -> pd.DataFrame:
     """Sharpe by slippage level. For a wide crypto panel this IS the result.
 
+    `liquidated` names the books that did not survive that level.
+
     The book makes its money shorting thin alts, and the difference between
     8bps and 60bps all-in is the difference between 239x and nothing.
     """
@@ -589,15 +596,23 @@ def _cost_sensitivity(cfg, panel, positions, ks, oos_mask, oos_times,
     for slip in (cfg.cost.slippage_bps, *COST_LEVELS):
         trial_cost = CostConfig(fee_bps=cfg.cost.fee_bps, slippage_bps=float(slip))
         row: dict[str, Any] = {"slippage_bps": float(slip)}
+        dead: list[str] = []
         for k in ks:
-            m = summarize(backtest_panel(positions[k], panel, trial_cost),
-                          cfg.data.bars_per_year, mask=oos_mask)
+            m = summarize(
+                backtest_panel(positions[k], panel, trial_cost,
+                               rebalance=rebalance, margin=cfg.margin),
+                cfg.data.bars_per_year, mask=oos_mask)
             row[f"k={k}"] = m["sharpe"]
-        static = benchmarks(panel, trial_cost, oos_times,
-                            rebalance=rebalance).get("static_vs_alts")
+            if m["liquidated"] is not None:
+                dead.append(f"k={k}")
+        static = benchmarks(panel, trial_cost, oos_times, rebalance=rebalance,
+                            margin=cfg.margin).get("static_vs_alts")
         if static is not None:
-            row["static"] = summarize(static, cfg.data.bars_per_year,
-                                      mask=oos_mask)["sharpe"]
+            m = summarize(static, cfg.data.bars_per_year, mask=oos_mask)
+            row["static"] = m["sharpe"]
+            if m["liquidated"] is not None:
+                dead.append("static")
+        row["liquidated"] = ", ".join(dead)
         rows.append(row)
     return pd.DataFrame(rows)
 

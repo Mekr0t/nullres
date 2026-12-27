@@ -76,5 +76,12 @@ short_entry = 0.44
 short_exit = 0.50
 allow_short = true
 min_hold = 42
-max_leverage = 1.0
+max_leverage = 1.0        # single-asset only, NOT applied to the panel: this book
+                          # is 100% long and 100% short, so its gross is 2x.
+                          # What it can survive is decided by [margin] below.
 vol_target = 0.0
+
+[margin]
+enabled = true
+maintenance_rate = 0.025  # liquidated once equity <= 2.5% of gross notional; one
+                          # flat rate, where Binance has tiers per symbol

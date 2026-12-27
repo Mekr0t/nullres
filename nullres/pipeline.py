@@ -200,7 +200,7 @@ def run_pipeline(cfg, verbose: bool = True, ctx: Context | None = None,
             log.info("\n-> %s", name)
         strategy = build_strategy(name, cfg.params.get(name))
         positions = strategy.positions(ctx)
-        result = backtest(ctx.bars, positions, cfg.cost)
+        result = backtest(ctx.bars, positions, cfg.cost, cfg.margin)
         # Measured on the out-of-sample window only. Positions are zeroed
         # outside it, and averaging over those zeros deflates every Sharpe by
         # sqrt(oos fraction) — uniformly, so it hid in the rankings.

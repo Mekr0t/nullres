@@ -169,9 +169,35 @@ producing **one** trade with hysteresis and **99** without.
 
 ```
 decide at close[t]  ->  fill at open[t+1]  ->  exit at open[t+2]
-position[t] earns log(open[t+2]) - log(open[t+1])
-cost charged on |position[t] - position[t-1]| at the fill
+position[t] is held from open[t+1] to open[t+2]
+cost charged on the notional traded at the fill
 ```
+
+## What a position earns
+
+A target weight is an instruction to trade once. After the fill the engine holds
+a fixed number of **contracts**, and the notional follows the price until the
+target changes or a scheduled rebalance arrives. Per bar, in this order:
+
+```
+fee        rate x notional traded, drift that has to be traded back included
+price P&L  sum of notional x SIMPLE return
+funding    sum of notional x rate, for every settlement in (open[t+1], open[t+2]]
+margin     liquidated if equity <= maintenance_rate x gross notional
+```
+
+Two shortcuts the engine used to take, and no longer does. It multiplied weights
+by *log* returns, which is exact only for a single 1x long: a short on a coin
+that rose 50% lost 33%, and one on a coin that doubled lost 50% instead of
+everything. And it kept weights constant between trades, which is a free
+rebalance on every bar. `tests/test_accounting.py` checks both against ledgers
+worked out by hand.
+
+**Liquidation is a total loss.** The check runs at the end of each bar and inside
+it, against the bar's high and low, one position at a time. The account is dead
+from then on: no positions, no trades, -100% in the table and a line under it
+with the date. `[margin]` in the config sets the rate (default 2.5% of gross
+notional) or switches the check off.
 
 ## What the engine does not model
 
@@ -182,13 +208,19 @@ Be aware of these before trusting any number it produces:
 - **Slippage correlated with signal.** Modelled as a constant. In reality it is
   worst exactly when your signal is strongest, because everyone else's signal
   fired too.
-- **Funding rates.** Irrelevant for spot, material for perpetual futures.
+- **Funding on the single-asset path.** Those bars are spot. `nullres xsec`
+  trades perpetuals and charges every actual settlement.
+- **Real margin tiers and the mark price.** One flat maintenance rate stands in
+  for tiers that run from about 0.4% for BTC to several percent for small alts.
+  Liquidation is checked against last-trade highs and lows, which wick further
+  than the mark price the exchange uses. Auto-deleveraging is not modelled.
 - **Exchange downtime.** Binance has halted during precisely the moves a
   strategy most wants to trade.
 - **Maker fees.** The configs assume taker (10bps). Resting limit orders are
   cheaper but do not always fill — and modelling that honestly requires
   order-book data this repo does not load.
 
-Every one of these makes live results worse than the backtest. None make them
-better. When in doubt, raise `cost.slippage_bps` and see whether your conclusion
+Nearly all of these make live results worse than the backtest. The exception is
+the liquidation check, where last-trade wicks can kill a book that the mark price
+would have spared. When in doubt, raise `cost.slippage_bps` and see whether your conclusion
 survives.

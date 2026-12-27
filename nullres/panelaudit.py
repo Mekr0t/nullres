@@ -161,9 +161,15 @@ def per_symbol_accuracy(proba: pd.Series, panel) -> pd.DataFrame:
 
 
 def pnl_contribution(positions: pd.DataFrame, panel) -> pd.Series:
-    """Gross log P&L attributable to each symbol."""
+    """Gross P&L attributable to each symbol: weight x simple return, summed.
+
+    Simple, because a sum over positions is only a P&L in simple returns. In log
+    terms a short's losses shrink and its gains grow. The weights are the
+    book's targets and bars are added without compounding, so this ranks who
+    earned what; it does not reproduce the equity curve.
+    """
     ret = panel.ret_next.reindex(positions.index)[positions.columns].fillna(0.0)
-    return (positions * ret).sum().sort_values(ascending=False)
+    return (positions * np.expm1(ret)).sum().sort_values(ascending=False)
 
 
 def delisted_share(positions: pd.DataFrame, panel) -> float:
@@ -204,6 +210,9 @@ def tail_census(positions: pd.DataFrame, panel, threshold: float = 0.65) -> dict
     analytical work — the thing this repo keeps having to remove. Prefer
     `tail_curve`, which sweeps it and reports the capital each level would cost,
     so no one number carries the argument.
+
+    `worst_bar_return` is at target weights, so it is what the bar would do to a
+    freshly rebalanced book, whether or not the account was still alive by then.
     """
     ret = panel.ret_next.reindex(positions.index)[positions.columns]
     simple = np.expm1(ret)
@@ -213,7 +222,7 @@ def tail_census(positions: pd.DataFrame, panel, threshold: float = 0.65) -> dict
     rate = extreme / observed_bars if observed_bars else 0.0
 
     short_bars = int((positions < 0).sum().sum())
-    worst_bar = float(np.expm1((positions * ret.fillna(0.0)).sum(axis=1)).min())
+    worst_bar = float((positions * simple.fillna(0.0)).sum(axis=1).min())
 
     hit = simple.where(positions < 0) > threshold
     return {
@@ -297,9 +306,10 @@ def tail_curve(positions: pd.DataFrame, panel,
     rather than an illustration, and `ruinous` marks the levels that would take
     more than all of it.
 
-    This is as far as tail risk can honestly be taken here. It says how exposed
-    the book was and what one hit would have cost — it does not model margin,
-    liquidation price, or auto-deleveraging, none of which are in the archive.
+    It says how exposed the book was and what one hit would have cost at target
+    weights. Whether the moves that DID happen killed the account is the
+    engine's question: it models margin and liquidation, with one flat
+    maintenance rate and last-trade prices, and no auto-deleveraging.
     """
     ret = panel.ret_next.reindex(positions.index)[positions.columns]
     simple = np.expm1(ret)
@@ -488,8 +498,7 @@ def format_report(panel, cfg, proba, positions, mean_auc: float,
                 f"cannot show you this risk; it can\n    only fail to. UNFI did "
                 f"+274% in a single 4h bar in 2021."
             )
-    lines.append("    The tail is UNTESTED, not absent. The engine models no "
-                 "margin, so a ruinous")
-    lines.append("    bar would show as a large negative return rather than a "
-                 "liquidation.")
+    lines.append("    The tail is UNTESTED, not absent. The engine would "
+                 "liquidate the book on such a")
+    lines.append("    bar, but only a bar that is in the sample can do that.")
     return "\n".join(lines)

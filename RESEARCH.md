@@ -1,5 +1,9 @@
 # Research report
 
+**The tables below predate two fixes, to the look-ahead leak in the panel and to
+the P&L accounting (short returns, drift, funding, liquidation), and are to be
+regenerated; until then, treat every figure here as unverified.**
+
 The numbers. [docs/05-graveyard.md](docs/05-graveyard.md) explains what each
 one means and why the hypothesis died; this file is the measurements.
 

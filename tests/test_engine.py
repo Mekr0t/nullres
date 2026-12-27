@@ -67,7 +67,9 @@ def test_costs_charged_on_every_change():
 
     # turnover: open 1.0, hold 0, flip 2.0, hold 0, close 1.0, hold 0 -> 4.0
     assert result.turnover.sum() == pytest.approx(4.0)
-    assert result.total_cost == pytest.approx(4.0 * 12 / 10_000)
+    # Fees are fractions of equity, so in log terms each trade costs log(1 - x).
+    assert result.total_cost == pytest.approx(
+        -(2 * np.log(1 - 0.0012) + np.log(1 - 2 * 0.0012)))
     assert result.n_trades == 3
 
 
@@ -170,7 +172,7 @@ def test_t_stat_barely_moves_which_is_why_this_hid():
 
 
 def test_hit_rate_scores_the_bar_that_earned_the_return():
-    """`gross = position * fwd`, so returns[t] belongs to position[t].
+    """position[t] earns open[t+1] -> open[t+2], so returns[t] belongs to it.
 
     Masking on `position.shift(1)` asked whether the previous bar was in the
     market — one bar off, on a series where the position moves.
@@ -253,7 +255,7 @@ def test_the_closing_trade_is_charged_not_dropped():
     assert metrics["n_trades"] == 2, "entry and exit, not just entry"
     # One unit in, one unit out.
     assert summarize(result, 8_760, mask=window)["cost_drag"] == pytest.approx(
-        1 - np.exp(-2 * rate), rel=1e-6
+        1 - (1 - rate) ** 2, rel=1e-6
     )
 
 

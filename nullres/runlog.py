@@ -44,6 +44,14 @@ DATA_ARGS = {"universe", "symbols", "top_n"}
 # so they count as separate trials but do not hide a killed config.
 BATTERY_ARGS = {"transfer_symbols", "transfer_start"}
 
+# Config keys added after the ledger existed, with the value that means "as
+# before". At that value a key is left out of the fingerprint, so an old record
+# still matches a re-run of the same file; at any other value it counts like
+# every other key. The values are frozen here on purpose, not read from the
+# dataclass: a later change of default IS a different experiment. When you add a
+# config key, add it here too.
+ADDED_KEYS = {"margin.enabled": True, "margin.maintenance_rate": 0.025}
+
 # What xsec wrote before it recorded its arguments.
 _LEGACY_XSEC = re.compile(r"(\d+) symbols, top_n=(\d+|None)")
 
@@ -107,7 +115,8 @@ def flatten_config(cfg: Any, prefix: str = "") -> dict[str, Any]:
 
 def _significant(flat: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in flat.items()
-            if k.rsplit(".", 1)[-1] not in COSMETIC}
+            if k.rsplit(".", 1)[-1] not in COSMETIC
+            and not (k in ADDED_KEYS and v == ADDED_KEYS[k])}
 
 
 def _with_args(cfg: Any, args: dict[str, Any] | None) -> dict[str, Any]:

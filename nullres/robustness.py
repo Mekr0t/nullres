@@ -126,7 +126,7 @@ def parameter_neighbourhood(cfg, strategy: str, ctx=None, grid=None) -> pd.DataF
                 strategy_obj = build_strategy(strategy, combo)
 
             positions = strategy_obj.positions(ctx)
-            result = backtest(ctx.bars, positions, trial.cost)
+            result = backtest(ctx.bars, positions, trial.cost, trial.margin)
             # Same out-of-sample restriction the pipeline applies. Without it
             # the grid is measured over the full frame while `benchmark_sharpe`
             # comes from `period_stability`, which masks — so `verdict` compared
@@ -136,7 +136,8 @@ def parameter_neighbourhood(cfg, strategy: str, ctx=None, grid=None) -> pd.DataF
             rows.append({**combo,
                          "sharpe": metrics["sharpe"],
                          "total_return": metrics["total_return"],
-                         "n_trades": metrics["n_trades"]})
+                         "n_trades": metrics["n_trades"],
+                         "liquidated": metrics["liquidated"]})
     finally:
         ctx.cfg = original_cfg
     return pd.DataFrame(rows)
@@ -153,12 +154,23 @@ def period_stability(cfg, strategy: str, ctx=None, freq: str = "YE") -> pd.DataF
     ctx = ctx or prepare(cfg, verbose=False)
 
     positions = build_strategy(strategy, cfg.params.get(strategy)).positions(ctx)
-    strat = by_period(backtest(ctx.bars, positions, cfg.cost),
+    strat = by_period(backtest(ctx.bars, positions, cfg.cost, cfg.margin),
                       cfg.data.bars_per_year, mask=ctx.oos_mask, freq=freq)
 
     hold_pos = build_strategy("buy_hold").positions(ctx)
-    hold = by_period(backtest(ctx.bars, hold_pos, cfg.cost),
-                     cfg.data.bars_per_year, mask=ctx.oos_mask, freq=freq)
+    held = backtest(ctx.bars, hold_pos, cfg.cost, cfg.margin)
+    hold = by_period(held, cfg.data.bars_per_year, mask=ctx.oos_mask, freq=freq)
+
+    # A period too short to score is still reported when the strategy was
+    # liquidated in it, so the benchmark is asked for that period as well.
+    columns = ["period", "bars", "total_return", "sharpe", "n_trades"]
+    strat, hold = strat.reindex(columns=columns), hold.reindex(columns=columns)
+    extra = set(strat["period"]) - set(hold["period"])
+    if extra:
+        short = by_period(held, cfg.data.bars_per_year, mask=ctx.oos_mask,
+                          freq=freq, min_coverage=0.0).reindex(columns=columns)
+        short = short[short["period"].isin(extra)]
+        hold = pd.concat([hold, short]) if len(hold) else short
 
     # Join onto the BENCHMARK's periods, not the strategy's. `by_period` drops a
     # period with no variance, which is precisely a year the strategy sat flat —
@@ -171,14 +183,24 @@ def period_stability(cfg, strategy: str, ctx=None, freq: str = "YE") -> pd.DataF
     #
     # A flat period is a real observation. The strategy returned nothing, so its
     # Sharpe is 0 and its excess is minus the benchmark's.
+    #
+    # Hence an outer join: a period either side can score is scored. The
+    # benchmark still lacks one where holding was too short or too quiet to have
+    # a Sharpe, such as the bar or two in which the strategy was liquidated.
+    # That Sharpe counts as 0 too, but its return is known, so it is measured.
     merged = strat.merge(
         hold[["period", "total_return", "sharpe"]],
-        on="period", how="right", suffixes=("", "_hold"),
+        on="period", how="outer", suffixes=("", "_hold"),
     ).sort_values("period", ignore_index=True)
-    for column, filler in (("sharpe", 0.0), ("total_return", 0.0),
-                           ("n_trades", 0), ("bars", 0)):
-        if column in merged:
-            merged[column] = merged[column].fillna(filler)
+    totals = np.expm1(held.returns[ctx.oos_mask].groupby(pd.Grouper(freq=freq)).sum())
+    width = 4 if freq.startswith("Y") else 10
+    totals.index = [str(period)[:width] for period in totals.index]
+    merged["total_return_hold"] = merged["total_return_hold"].astype(
+        "float64").fillna(merged["period"].map(totals))
+    for column in ("sharpe", "total_return", "n_trades", "bars",
+                   "sharpe_hold", "total_return_hold"):
+        merged[column] = merged[column].astype("float64").fillna(0.0)
+    merged = merged.astype({"n_trades": "int64", "bars": "int64"})
 
     merged["excess_sharpe"] = merged["sharpe"] - merged["sharpe_hold"]
     return merged
@@ -195,7 +217,7 @@ def hold_sharpe(cfg, ctx) -> float:
     full-window 0.38, overstating the bar by 40%.
     """
     positions = build_strategy("buy_hold").positions(ctx)
-    result = backtest(ctx.bars, positions, cfg.cost)
+    result = backtest(ctx.bars, positions, cfg.cost, cfg.margin)
     return float(summarize(result, cfg.data.bars_per_year,
                            mask=ctx.oos_mask)["sharpe"])
 
@@ -243,7 +265,8 @@ def cross_symbol(cfg, strategy: str, symbols: list[str],
             "total_return": m["total_return"],
             "n_trades": m["n_trades"],
             "vs_hold": m["sharpe"] - bh["sharpe"],
-            "note": "",
+            "note": ("" if m["liquidated"] is None
+                     else f"LIQUIDATED {m['liquidated']:%Y-%m-%d}"),
         })
     return pd.DataFrame(rows)
 

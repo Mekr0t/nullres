@@ -99,9 +99,28 @@ class SizingConfig:
     # reads it: a dollar-neutral book is 100% long and 100% short, so its gross
     # is 2.0 by construction and capping it at 1.0 would be a different
     # strategy, not a safer one. Read `gross_exposure` in the results table to
-    # see what a book is actually carrying.
+    # see what a book is actually carrying. What stops a levered book from
+    # surviving anything is `MarginConfig`, on both paths.
     max_leverage: float = 1.0
     vol_target: float = 0.0          # >0 scales exposure to this annualised vol
+
+
+@dataclass
+class MarginConfig:
+    """When a losing account stops existing. See `backtest.engine`."""
+    enabled: bool = True
+    # Liquidated once equity <= this fraction of gross notional. One flat rate
+    # is a simplification: Binance USD-M tiers run from about 0.4% for a small
+    # BTC position to several percent for thin alts.
+    #
+    # Switched off, only the check for actual bankruptcy remains: an account
+    # with nothing left cannot carry on under any rule.
+    maintenance_rate: float = 0.025
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.maintenance_rate < 1.0:
+            raise ConfigError(f"margin.maintenance_rate must be in [0, 1), "
+                              f"got {self.maintenance_rate}")
 
 
 @dataclass
@@ -113,6 +132,7 @@ class RunConfig:
     model: ModelConfig = field(default_factory=ModelConfig)
     cost: CostConfig = field(default_factory=CostConfig)
     sizing: SizingConfig = field(default_factory=SizingConfig)
+    margin: MarginConfig = field(default_factory=MarginConfig)
     strategies: list[str] = field(default_factory=lambda: ["buy_hold"])
     # Per-strategy keyword arguments, e.g. [params.donchian] entry = 96.
     # Rule parameters belong in the config for the same reason everything else

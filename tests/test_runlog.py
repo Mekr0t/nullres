@@ -523,3 +523,52 @@ def test_transfer_arguments_do_not_hide_a_killed_config(cfg, tmp_path):
     record_run(cfg, "robust", verdict="KILLED",
                args={"transfer_start": "2021-12"}, runs_dir=str(tmp_path))
     assert find_similar(cfg, load_runs(str(tmp_path)))[0][0] == 0
+
+
+# ---------------------------------------------------------------------------
+# Config keys that did not exist when the first records were written
+# ---------------------------------------------------------------------------
+
+def test_new_keys_at_their_default_leave_old_fingerprints_alone(tmp_path):
+    """Adding a section must not turn every past experiment into a new one."""
+    from nullres.runlog import ADDED_KEYS
+
+    now = load_config("configs/xsec_4h.toml")
+    assert set(ADDED_KEYS) <= set(flatten_config(now))
+    then = {k: v for k, v in flatten_config(now).items() if k not in ADDED_KEYS}
+    assert config_hash(now) == config_hash(then) == "3d7c17a06847"
+    assert config_distance(now, then) == (0, [])
+
+    record_run(now, "xsec", runs_dir=str(tmp_path))
+    stored = load_runs(str(tmp_path))[0]
+    assert config_hash(stored.config) == stored.config_hash, "through JSON too"
+
+
+@pytest.mark.parametrize("key,value", [("enabled", False),
+                                       ("maintenance_rate", 0.05)])
+def test_new_keys_count_once_they_change_something(key, value):
+    now = load_config("configs/xsec_4h.toml")
+    then = flatten_config(now)
+    changed = copy.deepcopy(now)
+    setattr(changed.margin, key, value)
+    assert config_hash(changed) != config_hash(now)
+    assert config_distance(changed, then) == (1, [f"margin.{key}"])
+
+
+def test_the_margin_defaults_are_the_ones_the_ledger_ignores():
+    """A changed default is a changed experiment and must show as one."""
+    from nullres.config import MarginConfig
+    from nullres.runlog import ADDED_KEYS
+
+    assert flatten_config(MarginConfig(), "margin.") == ADDED_KEYS
+
+
+def test_the_real_ledger_still_matches_itself():
+    """Every record's stored hash can be rebuilt from its stored config."""
+    from nullres.runlog import count_trials
+
+    runs = load_runs("runs")
+    if not runs:
+        pytest.skip("no ledger in this checkout")
+    assert all(config_hash(r.config, r.args) == r.config_hash for r in runs)
+    assert count_trials(runs) >= 232

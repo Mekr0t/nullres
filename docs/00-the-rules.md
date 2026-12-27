@@ -41,7 +41,7 @@ the last trade of the bar; by the time you know it, it is gone.
 
 ```
 decide at close[t]  ->  fill at open[t+1]  ->  exit at open[t+2]
-so position[t] earns  log(open[t+2]) - log(open[t+1])
+so position[t] earns  open[t+2] / open[t+1] - 1
 ```
 
 The original baseline's leaky backtest used `pos * log(close).diff()` — earning

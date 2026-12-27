@@ -219,7 +219,13 @@ def test_static_reference_benchmark_is_dollar_neutral():
     out = benchmarks(panel, CostConfig(0.0, 0.0))
     assert "static_vs_alts" in out
     # Gross exposure 2, net 0: one unit long BTC, one unit spread across alts.
-    assert out["static_vs_alts"].position.iloc[10] == pytest.approx(2.0)
+    book = out["static_vs_alts"]
+    assert book.position.iloc[0] == pytest.approx(2.0)
+    # Everything rises together, so a neutral book earns nothing for ever, while
+    # the contracts it never re-trades grow with the price.
+    assert book.equity.iloc[-1] == pytest.approx(1.0)
+    assert book.position.iloc[10] == pytest.approx(2.0 * np.exp(0.10))
+    assert book.n_trades == 1
 
 
 def test_liquidity_screen_cannot_see_the_future():

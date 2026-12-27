@@ -130,8 +130,13 @@ def liquidity_screen(volumes: pd.DataFrame, top_n: int = 40,
         window: bars of history the ranking is computed over.
         min_history: a symbol needs at least this much history to be eligible,
             so newly listed coins are not ranked on three days of launch hype.
+
+    A symbol that traded nothing in a bar is not eligible at that bar. A coin
+    that just died still has a large trailing average and would otherwise hold
+    one of the N places for weeks after nobody could trade it.
     """
     trailing = volumes.rolling(window, min_periods=min_history).mean()
+    trailing = trailing.where(volumes > 0)
     ranks = trailing.rank(axis=1, ascending=False, na_option="bottom")
     eligible = trailing.notna()
     return (ranks <= top_n) & eligible

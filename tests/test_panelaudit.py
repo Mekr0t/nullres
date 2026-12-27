@@ -37,13 +37,25 @@ def panel_of(returns: dict[str, list[float]], delisted=None) -> FakePanel:
 
 
 def test_pnl_contribution_attributes_to_the_symbol_that_earned_it():
-    panel = panel_of({"AAA": [0.10, 0.10], "BBB": [-0.05, -0.05]})
+    panel = panel_of({"AAA": np.log1p([0.10, 0.10]),
+                      "BBB": np.log1p([-0.05, -0.05])})
     positions = pd.DataFrame({"AAA": [1.0, 1.0], "BBB": [1.0, 1.0]},
                              index=panel.times)
 
     contribution = pnl_contribution(positions, panel)
     assert contribution["AAA"] == pytest.approx(0.20)
     assert contribution["BBB"] == pytest.approx(-0.10)
+
+
+def test_a_short_is_attributed_what_it_lost_not_the_log_of_it():
+    """-0.5 of a coin that doubles is -50% of capital, not -35%.
+
+    The worst bar had the same error and got it more wrong the worse the bar.
+    """
+    panel = panel_of({"UP": [float(np.log(2.0)), 0.0], "FLAT": [0.0, 0.0]})
+    positions = pd.DataFrame({"UP": -0.5, "FLAT": 0.5}, index=panel.times)
+    assert pnl_contribution(positions, panel)["UP"] == pytest.approx(-0.5)
+    assert tail_census(positions, panel)["worst_bar_return"] == pytest.approx(-0.5)
 
 
 def test_delisted_share_does_not_net_winners_against_losers():
@@ -54,7 +66,8 @@ def test_delisted_share_does_not_net_winners_against_losers():
     on them. For a survivorship control that is the wrong answer.
     """
     panel = panel_of(
-        {"ALIVE": [0.10, 0.0], "DEAD1": [0.30, 0.0], "DEAD2": [-0.30, 0.0]},
+        {"ALIVE": np.log1p([0.10, 0.0]), "DEAD1": np.log1p([0.30, 0.0]),
+         "DEAD2": np.log1p([-0.30, 0.0])},
         delisted={"DEAD1": pd.Timestamp("2022-06-01"),
                   "DEAD2": pd.Timestamp("2022-07-01")},
     )

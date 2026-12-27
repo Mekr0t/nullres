@@ -197,6 +197,7 @@ def sweep_body(result: SweepResult) -> str:
     for entry in result.entries:
         cells = "".join(f"{grid.loc[entry, h]:>9.2f}" for h in result.holds)
         lines.append(f"{entry:<12.2f}" + cells)
+    lines += _dead_cells(result.cells)
     lines += [
         "",
         "If the best cell is isolated, you found noise. If a contiguous",
@@ -205,6 +206,18 @@ def sweep_body(result: SweepResult) -> str:
     ]
     lines += ledger_line(result.record)
     return "\n".join(lines)
+
+
+def _dead_cells(cells: pd.DataFrame) -> list[str]:
+    """A grid shows Sharpes only, and a liquidation is not one."""
+    dead = int(cells["liquidated"].notna().sum()) if "liquidated" in cells else 0
+    return ["", f"LIQUIDATED: {dead} of {len(cells)} cells lost the whole "
+                f"account."] if dead else []
+
+
+def _dead_year(row) -> str:
+    """`by_period` returns exactly -1.0 for a liquidated account and nothing else."""
+    return "  LIQUIDATED" if row["total_return"] == -1.0 else ""
 
 
 def format_sweep(result: SweepResult) -> str:
@@ -240,6 +253,7 @@ def robust_body(result: RobustnessResult) -> str:
                  f"median {result.grid['sharpe'].median():.2f}, "
                  f"sign flips across {result.flip_rate:.0%} of "
                  f"{result.flip_pairs} adjacent cell pairs")
+    lines += _dead_cells(result.grid)
 
     lines += ["", "--- 2/3 sub-period stability " + "-" * 47,
               "Is it profitable every year, or did one year carry it?", ""]
@@ -249,7 +263,8 @@ def robust_body(result: RobustnessResult) -> str:
         lines.append(
             f"  {row['period']:<7}{row['total_return']:>9.1%}{row['sharpe']:>8.2f}"
             f"{'|':>3}{row['total_return_hold']:>9.1%}{row['sharpe_hold']:>9.2f}"
-            f"{'|':>3}{row['excess_sharpe']:>8.2f}{row['n_trades']:>8,}")
+            f"{'|':>3}{row['excess_sharpe']:>8.2f}{row['n_trades']:>8,}"
+            f"{_dead_year(row)}")
 
     lines += ["", "--- 3/3 cross-symbol transfer " + "-" * 46,
               f"Does it work on anything other than {result.cfg.data.symbol}?", ""]
@@ -264,9 +279,9 @@ def robust_body(result: RobustnessResult) -> str:
             lines.append(f"  {row['symbol']:<12}{'—':>10}{'—':>9}{'—':>9}"
                          f"{'—':>8}  {row['note']}")
         else:
-            lines.append(f"  {row['symbol']:<12}{row['total_return']:>10.1%}"
-                         f"{row['sharpe']:>9.2f}{row['vs_hold']:>9.2f}"
-                         f"{row['n_trades']:>8,}")
+            lines.append((f"  {row['symbol']:<12}{row['total_return']:>10.1%}"
+                          f"{row['sharpe']:>9.2f}{row['vs_hold']:>9.2f}"
+                          f"{row['n_trades']:>8,}  {row['note']}").rstrip())
 
     lines += _banner("VERDICT: " + result.verdict)
     lines += [f"  {note}" for note in result.notes]
@@ -488,8 +503,7 @@ def xsec_body(result: XsecResult) -> str:
                      f"(peak {book['peak_exposure']:.2f}x) against zero net. "
                      f"`sizing.max_leverage`\nis a single-asset clip and does not "
                      f"apply here — a long/short book is 100% each\nway by "
-                     f"construction. It still needs margin, and the engine "
-                     f"models none.")
+                     f"construction. {_margin_rule(cfg)}")
 
     lines += _deflated_block(
         result.books, result.n_trials, result.trials_caveat,
@@ -501,7 +515,8 @@ def xsec_body(result: XsecResult) -> str:
         lines.append(f"  {'year':<8}{'total':>10}{'sharpe':>9}{'trades':>8}")
         for _, row in result.stability.iterrows():
             lines.append(f"  {row['period']:<8}{row['total_return']:>10.1%}"
-                         f"{row['sharpe']:>9.2f}{row['n_trades']:>8,}")
+                         f"{row['sharpe']:>9.2f}{row['n_trades']:>8,}"
+                         f"{_dead_year(row)}")
 
     lines += ["", "--- cost sensitivity " + "-" * 55,
               f"The config charges "
@@ -525,6 +540,14 @@ def xsec_body(result: XsecResult) -> str:
     return "\n".join(lines)
 
 
+def _margin_rule(cfg) -> str:
+    if not cfg.margin.enabled:
+        return "The margin\ncheck is switched OFF for this run."
+    return (f"The engine\nliquidates it at equity below "
+            f"{cfg.margin.maintenance_rate:.1%} of gross notional, one flat rate "
+            f"for every coin.")
+
+
 def _cost_table(result: XsecResult) -> str:
     table = result.cost_sensitivity
     ks = result.ks
@@ -535,6 +558,10 @@ def _cost_table(result: XsecResult) -> str:
         cells = "".join(f"{row[f'k={k}']:>12.2f}" for k in ks)
         tail = f"{row['static']:>12.2f}" if "static" in table.columns else ""
         lines.append(f"  {row['slippage_bps']:>9.0f}" + cells + tail)
+    if "liquidated" in table.columns:
+        dead = table[table["liquidated"] != ""]
+        lines += [f"  LIQUIDATED at {row['slippage_bps']:.0f}bps: "
+                  f"{row['liquidated']}" for _, row in dead.iterrows()]
     return "\n".join(lines)
 
 
@@ -641,10 +668,9 @@ def format_verification(v: PanelVerification, panel) -> str:
                          f"{smallest['expected_hits']:.2f} expected hits. This "
                          f"sample cannot show you this risk; it can\n    only fail "
                          f"to. UNFI did +274% in a single 4h bar in 2021.")
-    lines += ["    The tail is UNTESTED, not absent. The engine models no margin, "
-              "so a ruinous",
-              "    bar would show as a large negative return rather than a "
-              "liquidation."]
+    lines += ["    The tail is UNTESTED, not absent. The engine would liquidate "
+              "the book on such a",
+              "    bar, but only a bar that is in the sample can do that."]
     return "\n".join(lines)
 
 

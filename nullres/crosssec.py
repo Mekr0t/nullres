@@ -22,8 +22,8 @@ was delisted. If your cross-sectional backtest cannot lose money on LUNA, it is
 not measuring anything.
 
 Long/short also requires PERPETUAL FUTURES — you cannot short spot — so this
-module uses USD-M perp bars and charges the 8-hourly funding rate on every
-position held.
+module uses USD-M perp bars and charges every funding settlement on the
+position held through it.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from nullres.config import MarginConfig
 from nullres.data import load_auxiliary
 from nullres.data.binance import load_binance
 from nullres.errors import DataUnavailableError, InsufficientDataError
@@ -65,11 +66,16 @@ class Panel:
     y: pd.Series                    # 1 if it beats the median; NaN if not yet known
     ret_next: pd.DataFrame          # ts x symbol, open[t+1] -> open[t+2] log return
     tradable: pd.DataFrame          # ts x symbol bool, decided at the close of t
-    funding: pd.DataFrame           # ts x symbol, funding cost per bar for a long
+    funding: pd.DataFrame           # ts x symbol, rates settled while t is held
     times: pd.DatetimeIndex
     horizon: int
     symbols: list[str] = field(default_factory=list)
     delisted: dict[str, pd.Timestamp] = field(default_factory=dict)
+    # ts x symbol, high[t+1] and low[t+1] relative to open[t+1], minus one: how
+    # far the price went while position[t] was held. They exist for the margin
+    # check only. Without them it sees the end of each bar and nothing between.
+    adverse_up: pd.DataFrame | None = None
+    adverse_down: pd.DataFrame | None = None
 
 
 def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
@@ -85,15 +91,6 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
     """
     symbols = symbols or UNIVERSE_2021_12
     d = cfg.data
-    # Derived rather than looked up in a second table. The table this replaced
-    # held six intervals and fell back to 4 for anything else — so a 30m or 15m
-    # config, both of which `BARS_PER_YEAR` accepts, scaled the funding charge
-    # as though its bars were 4h. That is an 8x error applied silently, in a
-    # package whose config loader refuses unknown KEYS on the grounds that a
-    # quiet default is how you spend a week backtesting something you thought
-    # you had changed. `bars_per_year` raises ConfigError on an unknown
-    # interval, so the same question now has one answer and one failure mode.
-    interval_hours = 8_760 / d.bars_per_year
 
     # Pass 1: bars only. Cheap enough to hold the whole universe in memory,
     # which is what lets the screen be computed before features are built.
@@ -105,11 +102,14 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
         # Absent data only. A minimum on len(bars) would be a minimum on how
         # long the coin WENT ON to trade: it deletes the ones that died young.
         # The screen's trailing `min_history` is the point-in-time version.
-        if bars is None or bars.empty:
+        # The archive keeps printing flat zero-volume bars for months after a
+        # perp dies, so the last BAR says nothing; the last TRADE does.
+        if bars is None or not (bars["volume"] > 0).any():
             continue
         bars_by_symbol[symbol] = bars
-        if bars.index[-1] < pd.Timestamp(d.end) - pd.Timedelta(days=60):
-            delisted[symbol] = bars.index[-1]
+        last = bars.index[bars["volume"] > 0][-1]
+        if last < pd.Timestamp(d.end) - pd.Timedelta(days=60):
+            delisted[symbol] = last
 
     if len(bars_by_symbol) < 3:
         raise InsufficientDataError(
@@ -120,12 +120,15 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
     times = pd.DatetimeIndex(
         sorted(set().union(*(b.index for b in bars_by_symbol.values())))
     )
+    # A bar without volume is no bar: nothing traded, so nothing could have been
+    # filled, and its price is the last trade repeated. The same rule applies to
+    # a dead perp and to a halted one, because on the day you cannot tell which
+    # of the two you are looking at.
+    live = {s: b[b["volume"] > 0] for s, b in bars_by_symbol.items()}
     log_open = pd.DataFrame(
-        {s: np.log(b["open"]) for s, b in bars_by_symbol.items()}
-    ).reindex(times)
+        {s: np.log(b["open"]) for s, b in live.items()}).reindex(times)
     log_close = pd.DataFrame(
-        {s: np.log(b["close"]) for s, b in bars_by_symbol.items()}
-    ).reindex(times)
+        {s: np.log(b["close"]) for s, b in live.items()}).reindex(times)
 
     # What could be traded at each bar, from that bar and earlier ones only.
     tradable = log_open.notna()
@@ -150,6 +153,7 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
                 f"screen; need at least 3 for a cross-section"
             )
         bars_by_symbol = {s: bars_by_symbol[s] for s in keep}
+        live = {s: live[s] for s in keep}
         log_open, log_close = log_open[keep], log_close[keep]
         tradable = tradable[keep] & screen[keep]
 
@@ -173,6 +177,7 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
     for done, (symbol, bars) in enumerate(bars_by_symbol.items(), start=1):
         sym_cfg = _symbol_cfg(d, symbol)
         fund, metrics = load_auxiliary(sym_cfg, verbose=False, bars=bars)
+        funding_cols[symbol] = _settled_funding(fund, times)
         if len(bars) < 2:
             # The as-of join infers the bar interval from the spacing, and a
             # single bar has none.
@@ -184,16 +189,6 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
             held = sum(f.memory_usage(deep=True).sum() for f in per_symbol.values())
             log.info("  %s/%d  %d features  %s MB held", f"{done:>4}",
                      len(bars_by_symbol), columns, f"{held / 1e6:,.0f}")
-
-        if fund is not None and len(fund):
-            # Funding settles every 8h; a bar of `interval_hours` carries that
-            # fraction of one settlement. A long pays when the rate is positive.
-            from nullres.features.derivatives import _asof
-
-            rate = _asof(bars, fund, ["funding_rate"])["funding_rate"]
-            funding_cols[symbol] = rate * (interval_hours / 8.0)
-        else:
-            funding_cols[symbol] = pd.Series(0.0, index=bars.index)
 
         if verbose and len(bars_by_symbol) <= 15:
             log.info("  %-12s %s bars  %s..%s%s", symbol, f"{len(bars):>6,}",
@@ -207,7 +202,13 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
     del log_open, log_close
     ret_next = (price.shift(-2) - price.shift(-1)).where(tradable)
 
-    funding = pd.DataFrame(funding_cols).reindex(times).fillna(0.0)
+    # The range of the holding bar, t+1. No bar, no range: the price stood still.
+    adverse_up, adverse_down = (
+        pd.DataFrame({s: b[side] / b["open"] - 1.0 for s, b in live.items()})
+        .reindex(times).shift(-1).fillna(0.0) for side in ("high", "low"))
+    del live
+
+    funding = pd.DataFrame(funding_cols)
 
     # A wide panel is the memory peak of this whole repository: 123 symbols x
     # ~9,000 timestamps x 46 features is ~400MB per copy, and building it makes
@@ -250,7 +251,35 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
         horizon=cfg.label.horizon,
         symbols=built,
         delisted={s: t for s, t in delisted.items() if s in built},
+        adverse_up=adverse_up,
+        adverse_down=adverse_down,
     )
+
+
+def _settled_funding(funding: pd.DataFrame | None,
+                     times: pd.DatetimeIndex) -> pd.Series:
+    """Funding rates a position decided at each bar actually meets, summed.
+
+    position[t] is held from open[t+1] to open[t+2], so it meets the settlements
+    in (open[t+1], open[t+2]]: not the one it was filled at, but the one it exits
+    at. Summing events rather than spreading a rate over bars keeps the charge
+    where it falls and needs no assumption about the interval, which is 8h for
+    most symbols and 4h, 2h or 1h for some of them some of the time.
+
+    This is accounting. What the model may KNOW about funding at t is a
+    different question, answered by the as-of join in `features.derivatives`.
+    """
+    out = np.zeros(len(times))
+    if funding is not None and len(funding):
+        # Settlements are stamped a few ms late, which would push every one of
+        # them past the open it coincides with and into the next bar.
+        settled = pd.DatetimeIndex(funding.index).round("s").as_unit("ns")
+        # The first open at or after the settlement is where t's holding ends.
+        row = times.as_unit("ns").searchsorted(settled, side="left") - 2
+        # Nothing can be held before the second open or measured after the last.
+        inside = (row >= 0) & (row < len(times) - 2)
+        np.add.at(out, row[inside], funding["funding_rate"].to_numpy()[inside])
+    return pd.Series(out, index=times)
 
 
 def _guard_metrics_fetch(data_cfg, symbols: list[str],
@@ -301,11 +330,11 @@ def _symbol_cfg(data_cfg, symbol: str):
 def _mark_price(log_open: pd.DataFrame, log_close: pd.DataFrame) -> pd.DataFrame:
     """Log price at which a position is marked at the start of each bar.
 
-    The open where the bar exists. Where it does not, the close of the last bar
-    that did: roughly what a delisted perp settles at, and the only price anyone
-    still has during an outage. Without this a coin that dies has no price, a
-    missing price has no return, and the loss that killed it never reaches the
-    book. NaN only before a symbol's first bar.
+    The open where something traded in the bar. Where nothing did, the close of
+    the last bar where it did: roughly what a delisted perp settles at, and the
+    only price anyone still has during an outage. Without this a coin that dies
+    has no price, a missing price has no return, and the loss that killed it
+    never reaches the book. NaN only before a symbol's first trade.
     """
     return log_open.where(log_open.notna(), log_close.ffill())
 
@@ -479,7 +508,11 @@ def panel_positions(proba: pd.Series, panel: Panel, top_k: int = 3,
     2x gross notional is 2x notional whatever the net is: it requires margin,
     and it is why the tail census in `panelaudit` matters. `summarize` reports
     `gross_exposure` so this is visible in the results table instead of being
-    inferable only from reading this function.
+    inferable only from reading this function, and the engine liquidates the
+    book when it can no longer carry it (`[margin]` in the config).
+
+    These are TARGETS. The engine trades to them when they change and on the
+    rebalance bars, so `backtest_panel` has to be given the same `rebalance`.
 
     `rebalance` throttles turnover exactly as `min_hold` does in the
     single-asset engine. Reshuffling an 11-symbol book every bar is the
@@ -593,40 +626,46 @@ def _neutralise(weights: pd.Series, allow_short: bool = True) -> pd.Series:
 
 
 def backtest_panel(positions: pd.DataFrame, panel: Panel, cost_cfg,
-                   charge_funding: bool = True):
-    """Per-bar net log return of the book, with per-symbol costs and funding."""
-    from nullres.backtest.engine import BacktestResult
+                   charge_funding: bool = True, rebalance: int | None = None,
+                   margin: MarginConfig | None = None):
+    """Run a book of target weights through the shared engine.
 
-    ret = panel.ret_next.reindex(positions.index)[positions.columns].fillna(0.0)
-    gross = (positions * ret).sum(axis=1)
+    Args:
+        rebalance: the schedule the book was built on, counted from the start of
+            the panel exactly as `panel_positions` counts it. On those bars the
+            book is traded back to its targets even if they did not change. None
+            means it trades only when a target changes and drifts in between.
 
-    turnover = positions.diff().abs()
-    turnover.iloc[0] = positions.iloc[0].abs()
-    turnover_total = turnover.sum(axis=1)
+    `position` in the result is gross exposure.
+    """
+    from nullres.backtest.engine import simulate
 
-    rate = (cost_cfg.fee_bps + cost_cfg.slippage_bps) / 10_000.0
-    cost = turnover_total * rate
+    def on_book(frame: pd.DataFrame | None) -> np.ndarray | None:
+        return (None if frame is None else
+                frame.reindex(positions.index)[positions.columns]
+                .fillna(0.0).to_numpy(dtype="float64"))
 
-    if charge_funding:
+    scheduled = None
+    if rebalance:
+        scheduled = panel.times.get_indexer(positions.index) % rebalance == 0
+
+    return simulate(
+        positions.index,
+        positions.fillna(0.0).to_numpy(dtype="float64"),
+        on_book(panel.ret_next), cost_cfg, margin,
         # Longs pay funding when the rate is positive, shorts receive it. On a
         # dollar-neutral book these largely offset — but "largely" is not
         # "exactly", and the residual is a real cost of carrying perps.
-        fund = panel.funding.reindex(positions.index)[positions.columns].fillna(0.0)
-        cost = cost + (positions * fund).sum(axis=1)
-
-    net = gross - cost
-    return BacktestResult(
-        equity=np.exp(net.cumsum()),
-        returns=net,
-        gross=gross,
-        position=positions.abs().sum(axis=1),   # gross exposure
-        turnover=turnover_total,
-        cost=cost,
+        funding=on_book(panel.funding) if charge_funding else None,
+        adverse_up=on_book(panel.adverse_up),
+        adverse_down=on_book(panel.adverse_down),
+        rebalance=scheduled,
     )
 
 
 def benchmarks(panel: Panel, cost_cfg, oos_times: pd.DatetimeIndex | None = None,
-               rebalance: int = 42, reference: str = "BTCUSDT") -> dict:
+               rebalance: int = 42, reference: str = "BTCUSDT",
+               margin: MarginConfig | None = None) -> dict:
     """The books a cross-sectional model has to beat to be worth anything.
 
     All are restricted to `oos_times`. That restriction is not cosmetic: the ML
@@ -636,7 +675,8 @@ def benchmarks(panel: Panel, cost_cfg, oos_times: pd.DatetimeIndex | None = None
     strategy look excellent by comparison.
 
     `static_vs_alts` is the important one. It is long the reference asset and
-    short everything else, rebalanced never — no model, three trades. BTC
+    short everything else, on no schedule: it trades only when the set of
+    tradable alts changes, and needs no model. BTC
     outperformed alts massively over 2022-2025, so any model that has learned
     "the lowest-volatility member outperforms" has learned this bet under
     another name, and must be measured against it.
@@ -658,13 +698,14 @@ def benchmarks(panel: Panel, cost_cfg, oos_times: pd.DatetimeIndex | None = None
     out = {}
 
     out["equal_weight"] = backtest_panel(
-        mask(_equal_weight_book(alive, rebalance)), panel, cost_cfg)
+        mask(_equal_weight_book(alive, rebalance)), panel, cost_cfg,
+        rebalance=rebalance, margin=margin)
 
     if reference in cols:
         long_only = pd.DataFrame(0.0, index=panel.times, columns=cols)
         long_only[reference] = 1.0
         out[f"{reference[:3].lower()}_only"] = backtest_panel(
-            mask(long_only.where(alive, 0.0)), panel, cost_cfg
+            mask(long_only.where(alive, 0.0)), panel, cost_cfg, margin=margin
         )
 
         alts = [c for c in cols if c != reference]
@@ -675,7 +716,7 @@ def benchmarks(panel: Panel, cost_cfg, oos_times: pd.DatetimeIndex | None = None
             alt_alive.sum(axis=1).replace(0, np.nan), axis=0
         ).fillna(0.0)
         out["static_vs_alts"] = backtest_panel(
-            mask(static.where(alive, 0.0)), panel, cost_cfg
+            mask(static.where(alive, 0.0)), panel, cost_cfg, margin=margin
         )
 
     return out
@@ -711,6 +752,8 @@ def _equal_weight_book(alive: pd.DataFrame, rebalance: int) -> pd.DataFrame:
     return pd.DataFrame(held, index=weights.index, columns=weights.columns)
 
 
-def equal_weight_benchmark(panel: Panel, cost_cfg, rebalance: int = 42):
+def equal_weight_benchmark(panel: Panel, cost_cfg, rebalance: int = 42,
+                           margin: MarginConfig | None = None):
     """Backwards-compatible single benchmark; prefer `benchmarks`."""
-    return benchmarks(panel, cost_cfg, rebalance=rebalance)["equal_weight"]
+    return benchmarks(panel, cost_cfg, rebalance=rebalance,
+                      margin=margin)["equal_weight"]
