@@ -1,13 +1,16 @@
 # Rule-based long/short books on the December-2021 perpetual universe.
 #
-# PRE-REGISTERED on 2026-12-27, before anyone had seen a result. Fixed that day:
-# this file, the two rules and their settings (nullres/strategies/cross.py), and
-# the book, the battery and the verdict (nullres/rulebattery.py). A rule changed
+# PRE-REGISTERED on 2026-12-27, before any rule had been run. Fixed that day:
+# this file, the rules momentum and carry (nullres/strategies/cross.py), and the
+# book, the battery and the verdict (nullres/rulebattery.py). relative_strength
+# and reversal were fixed the same day, but AFTER the first two had been run and
+# before their own results: a weaker kind of blind. A rule changed
 # after its result is known is no longer tested by it. If something here has to
 # change, that is a new experiment and the ledger will count it as one.
 #
 #     python -m nullres xrule --config configs/xrule_4h.toml --rule momentum
 #     python -m nullres xrule --config configs/xrule_4h.toml --rule carry
+#     (also: relative_strength, reversal)
 
 name = "xrule_4h"
 out_dir = "reports"

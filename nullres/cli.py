@@ -334,7 +334,8 @@ def build_parser() -> argparse.ArgumentParser:
     xrule = add("xrule")
     _add_config_options(xrule, "configs/xrule_4h.toml")
     xrule.add_argument("--rule", "-r", default=None, metavar="NAME",
-                       help="which rule to test: momentum or carry (needed)")
+                       help="which rule to test: momentum, carry, "
+                            "relative_strength or reversal (needed)")
     xrule.add_argument("--universe", default="2021-12", metavar="YYYY-MM",
                        help="enumerate the universe from the archive as of this "
                             "month [2021-12]")

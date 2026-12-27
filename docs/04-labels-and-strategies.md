@@ -121,7 +121,7 @@ time and the model cannot reliably tell the good calls from the bad. But it is
 the right shape for the problem, and it is where to attach a better primary
 signal.
 
-### Cross-sectional rules: `momentum` and `carry`
+### Cross-sectional rules
 
 No model. Each rule scores every coin in the panel, buys the ten highest scores
 and shorts the ten lowest, equal weight, and resets the book once a week.
@@ -130,6 +130,15 @@ and shorts the ten lowest, equal weight, and resets the book once a week.
 |---|---|---|
 | `momentum` | log return over 30 days, ending one day ago | recent winners keep outperforming |
 | `carry` | minus the funding settled per day over the last 7 days | whoever pays to stay in is on the crowded side |
+| `relative_strength` | what BTC does not explain of the 30-day return ending one day ago, over that residual's own noise | a coin's own trend persists better than one borrowed from BTC |
+| `reversal` | minus the 3-day log return, over the coin's usual 3-day noise | short-term losers bounce relative to winners |
+
+For `relative_strength`, beta is the OLS slope of the coin's bar returns on
+BTCUSDT's over the 60 days ending at `t`; the residual is the coin's return
+minus beta times BTC's, intercept left in, and the score is the sum of the
+residuals over their standard deviation times the square root of their number.
+BTCUSDT itself is not scored. `reversal` divides by the standard deviation of
+the bar returns over 30 days times the square root of the bars in the lookback.
 
 `strategies/cross.py` holds the definitions and why each might fail. Many perps
 sit at exactly the default funding rate for weeks, so equal scores are common:
@@ -140,8 +149,11 @@ because it is cheaper to trade. The report says how often that decided.
 python -m nullres xrule -c configs/xrule_4h.toml --rule momentum
 ```
 
-`xrule` runs one rule through a battery that was fixed on 2026-12-27, before
-anyone had seen a result. Every book pays fees, slippage, impact and funding,
+`xrule` runs one rule through a battery that was fixed on 2026-12-27, before any
+rule had been run. The rules were not all chosen equally blind: `momentum` and
+`carry` were fixed with nothing known, `relative_strength` and `reversal` after
+those two had been run on the same coins and years, though before any result of
+their own. Every book pays fees, slippage, impact and funding,
 can be liquidated, and is measured on the window `xsec` measures its model on.
 
 | test | what it asks |

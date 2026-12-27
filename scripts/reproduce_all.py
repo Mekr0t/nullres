@@ -138,6 +138,12 @@ STEPS: list[tuple[str, str, list[str], int]] = [
     ("xrule-carry", "pre-registered battery, 7-day funding carry",
      ["xrule", "-c", "configs/xrule_4h.toml", "--rule", "carry",
       "--universe", "2021-12", "--top-n", "40"], 2),
+    ("xrule-relative_strength", "pre-registered battery, 30-day relative strength",
+     ["xrule", "-c", "configs/xrule_4h.toml", "--rule", "relative_strength",
+      "--universe", "2021-12", "--top-n", "40"], 2),
+    ("xrule-reversal", "pre-registered battery, 3-day reversal",
+     ["xrule", "-c", "configs/xrule_4h.toml", "--rule", "reversal",
+      "--universe", "2021-12", "--top-n", "40"], 2),
 
     # --- what the ledger now says ------------------------------------------
     ("log", "the ledger after all of the above", ["log", "--limit", "60"], 1),

@@ -506,7 +506,7 @@ def test_no_book_is_an_error_not_a_verdict(walk):
     ({"end": "2025-12"}, {"holdout": True}, "does not reach"),
     ({"funding": False}, {}, "funding"),
     ({"metrics": True}, {}, "data.metrics=false"),
-    ({}, {"rule": "reversal"}, "unknown rule"),
+    ({}, {"rule": "value"}, "unknown rule"),
     ({}, {"rule": None}, "carry.*momentum"),
 ])
 def test_refusals_come_before_any_data(monkeypatch, change, kwargs, message):
