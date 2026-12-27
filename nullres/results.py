@@ -299,8 +299,8 @@ class XruleResult:
     sources: dict[str, float]
     by_coin: pd.Series               # the same units, before trading costs
     market: dict[str, float] | None  # beta and correlation to BTC
-    grid: pd.DataFrame               # one row per setting x top_k
-    phases: pd.DataFrame             # one row per schedule offset
+    grid: pd.DataFrame | None        # one row per setting x top_k; None on the holdout
+    phases: pd.DataFrame | None      # one row per schedule offset; None on the holdout
     years: pd.DataFrame
     doubled_costs: dict
     breakeven_multiple: float
@@ -317,6 +317,8 @@ class XruleResult:
     trials_caveat: str = ""
     killed_warning: str = ""
     record: RunRecord | None = None
+    tranches: int = 1                # weekly books averaged into the one traded
+    max_weight: float | None = None  # cap per coin, share of equity
 
     @property
     def failed(self) -> list[Condition]:

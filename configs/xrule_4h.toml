@@ -8,9 +8,14 @@
 # after its result is known is no longer tested by it. If something here has to
 # change, that is a new experiment and the ledger will count it as one.
 #
+# carry_staggered was designed on 2026-12-27 AFTER seeing carry's results on the
+# same coins and years (their spread over rebalance days, and their dependence on
+# three coins), so its result up to 2025 is not independent evidence. Only later
+# data can test it.
+#
 #     python -m nullres xrule --config configs/xrule_4h.toml --rule momentum
 #     python -m nullres xrule --config configs/xrule_4h.toml --rule carry
-#     (also: relative_strength, reversal)
+#     (also: carry_staggered, relative_strength, reversal)
 
 name = "xrule_4h"
 out_dir = "reports"
@@ -21,7 +26,8 @@ symbol = "BTCUSDT"            # not read: the panel comes from --universe
 interval = "4h"
 start = "2021-12"             # as in xsec_4h, so that the test window is the same
 end = "2025-12"               # 2026 is the holdout. xrule refuses to go further
-                              # without --holdout, because it is new only once
+                              # without --holdout, because it is new only once.
+                              # With it, end must be 2026-12
 cache_dir = "data"
 source = "binance"
 funding = true                # charged on every position, and carry's only input

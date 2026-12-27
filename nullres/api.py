@@ -30,7 +30,9 @@ import pandas as pd
 
 from nullres import audit as audit_mod
 from nullres.config import RunConfig
-from nullres.errors import ConfigError
+from nullres.errors import (
+    ConfigError, DataUnavailableError, InsufficientDataError,
+)
 from nullres.data import load_auxiliary, load_bars
 from nullres.pipeline import (
     ablate as ablate_ctx, prepare, run_pipeline, trials_caveat, trials_so_far,
@@ -60,6 +62,13 @@ COST_LEVELS = (25.0, 50.0, 100.0)
 # The last month `xrule` may be developed on. Everything after it is the holdout,
 # and a holdout is worth something exactly once.
 LAST_RESEARCH_MONTH = "2025-12"
+# The holdout is calendar 2026 exactly. A freely chosen end would be tuning.
+HOLDOUT_START = "2026-01"
+HOLDOUT_END = "2026-12"
+# So would a free choice of coins, or of the start: the weekly schedule is
+# counted from there, so moving it moves the day a book trades on.
+HOLDOUT_PANEL = {"data.start": "2021-12", "data.interval": "4h",
+                 "universe": "2021-12", "top_n": 40}
 
 # What the ledger keeps about each strategy or book.
 LEDGER_METRICS = ("total_return", "sharpe", "max_dd", "t_stat", "n_trades",
@@ -639,7 +648,7 @@ def xrule_args(rule: str, universe_month: str = "2021-12", top_n: int = 40,
 
 
 def _check_xrule(cfg: RunConfig, rule: str | None, holdout: bool,
-                 universe_month: str) -> None:
+                 universe_month: str, top_n: int) -> None:
     from nullres.strategies.cross import CROSS_RULES
 
     if rule not in CROSS_RULES:
@@ -655,16 +664,58 @@ def _check_xrule(cfg: RunConfig, rule: str | None, holdout: bool,
             f"--universe {universe_month} is later than data.start="
             f"{cfg.data.start}: it would pick the coins knowing which ones were "
             f"still trading then")
-    beyond = (pd.Period(cfg.data.end, freq="M")
-              > pd.Period(LAST_RESEARCH_MONTH, freq="M"))
-    if beyond and not holdout:
+    if holdout:
+        # Timestamp, as the loaders read it: "2026" is January there.
+        if pd.Timestamp(cfg.data.end).strftime("%Y-%m") != HOLDOUT_END:
+            raise ConfigError(
+                f"--holdout needs data.end={HOLDOUT_END}, got {cfg.data.end}. The "
+                f"holdout is calendar 2026 and nothing else: a freely chosen end "
+                f"date is a way of tuning.")
+        asked = {"data.start": cfg.data.start, "data.interval": cfg.data.interval,
+                 "universe": universe_month, "top_n": top_n}
+        moved = [f"{k}={v} (needs {HOLDOUT_PANEL[k]})"
+                 for k, v in asked.items() if v != HOLDOUT_PANEL[k]]
+        if moved:
+            raise ConfigError(
+                f"--holdout is judged on the panel the rules were developed on. "
+                f"Changed: {', '.join(moved)}.")
+    elif (pd.Period(cfg.data.end, freq="M")
+          > pd.Period(LAST_RESEARCH_MONTH, freq="M")):
         raise ConfigError(
             f"data.end={cfg.data.end} reaches past {LAST_RESEARCH_MONTH} into the "
             f"holdout. It can be looked at once, after a rule SURVIVED on the "
             f"data before it. If that is what this is, pass --holdout.")
-    if holdout and not beyond:
-        raise ConfigError(f"--holdout with data.end={cfg.data.end}, which does "
-                          f"not reach past {LAST_RESEARCH_MONTH}")
+
+
+def _check_holdout_panel(panel, interval: str) -> None:
+    """The loaded data has to cover the holdout year, with history before it.
+
+    An archive that is not published yet is just a missing file, and on the
+    panel that looks like every coin having died, or like funding being free.
+    """
+    from nullres.strategies.cross import _bar_step
+
+    after = (pd.Period(HOLDOUT_END, freq="M") + 1).to_timestamp()
+    last_bar = after - _bar_step(interval)
+    if panel.times[-1] < last_bar:
+        raise DataUnavailableError(
+            f"the panel ends at {panel.times[-1]}, but the holdout runs to "
+            f"{last_bar}. The {HOLDOUT_END} archive may not be published yet.")
+    last_day = after - pd.Timedelta(days=1)
+    trading = panel.closes.loc[last_day:].notna().any()
+    # Coin by coin: one without its settlements would be held free of funding.
+    unsettled = [s for s in trading.index[trading]
+                 if s not in panel.settlements or not len(panel.settlements[s])
+                 or panel.settlements[s].index.max() < last_day]
+    if unsettled:
+        raise DataUnavailableError(
+            f"{len(unsettled)} coins trade on {last_day:%Y-%m-%d} but have no "
+            f"funding settlement on or after it: {', '.join(unsettled[:5])}. "
+            f"The {HOLDOUT_END} funding archive may not be published yet.")
+    if not panel.times[0] < pd.Timestamp(HOLDOUT_START):
+        raise InsufficientDataError(
+            f"the panel starts at {panel.times[0]}; the book needs history from "
+            f"before {HOLDOUT_START}")
 
 
 def xrule(cfg: RunConfig, rule: str | None = None,
@@ -681,33 +732,38 @@ def xrule(cfg: RunConfig, rule: str | None = None,
         universe_month: enumerate the universe from the archive as of this
             month (YYYY-MM), including symbols that later died.
         top_n: candidates per bar, by trailing dollar volume.
-        holdout: allow `data.end` past 2025-12. Recorded in the ledger.
+        holdout: judge calendar 2026 alone, on the primary setting only. Needs
+            `data.end` in 2026-12. Recorded in the ledger.
     """
     from nullres import rulebattery
     from nullres.crosssec import load_rule_panel
 
-    _check_xrule(cfg, rule, holdout, universe_month)
+    _check_xrule(cfg, rule, holdout, universe_month, top_n)
     args = xrule_args(rule, universe_month, top_n, holdout)
     warning = killed_warning(cfg, args)
     symbols, hardcoded = resolve_universe(cfg, None, universe_month)
     if verbose:
         log.info("loading %d symbols", len(symbols))
     panel = load_rule_panel(cfg, symbols, top_n=top_n, verbose=verbose)
+    if holdout:
+        _check_holdout_panel(panel, cfg.data.interval)
     survivorship = audit_mod.check_survivorship(
         panel.symbols, panel.delisted, point_in_time=symbols, hardcoded=hardcoded)
 
-    n_trials = trials_so_far(cfg, extra=rulebattery.VARIANTS, command="xrule",
-                             args=args)
+    variants = rulebattery.HOLDOUT_VARIANTS if holdout else rulebattery.VARIANTS
+    n_trials = trials_so_far(cfg, extra=variants, command="xrule", args=args)
     if verbose:
         log.info("\nbattery")
-    measured = rulebattery.run_battery(panel, cfg, rule, n_trials, verbose=verbose)
+    measured = rulebattery.run_battery(
+        panel, cfg, rule, n_trials, verbose=verbose,
+        holdout_from=pd.Timestamp(HOLDOUT_START) if holdout else None)
     result = XruleResult(
         cfg=cfg, rule=rule, universe_month=universe_month, top_n=top_n,
         holdout=holdout, panel=panel, survivorship=survivorship,
         n_trials=n_trials, trials_caveat=trials_caveat(),
         killed_warning=warning, **measured)
     result.record = _record(
-        cfg, "xrule", verdict=result.verdict, variants=rulebattery.VARIANTS,
+        cfg, "xrule", verdict=result.verdict, variants=variants,
         enabled=record, args=args, metrics=_xrule_metrics(result),
         notes=f"rule={rule}; failed: "
               + (", ".join(c.name for c in result.failed) or "nothing"))
@@ -715,7 +771,7 @@ def xrule(cfg: RunConfig, rule: str | None = None,
 
 
 def _xrule_metrics(r: XruleResult) -> dict[str, Any]:
-    return {
+    out = {
         "rule": r.rule, "params": r.params, "top_k": r.top_k,
         "rebalance": r.rebalance,
         "n_symbols": len(r.panel.symbols), "n_delisted": len(r.panel.delisted),
@@ -727,12 +783,16 @@ def _xrule_metrics(r: XruleResult) -> dict[str, Any]:
         "top_coins": list(r.top_coins.index),
         "sources": r.sources, "market": r.market, "bootstrap": r.bootstrap,
         "breakeven_multiple": r.breakeven_multiple,
-        "grid_sharpes": r.grid["sharpe"].tolist(),
-        "phase_sharpes": r.phases["sharpe"].tolist(),
         "tie_share": r.tie_share,
         "conditions": {c.name: {"value": c.value, "passed": bool(c.passed)}
                        for c in r.conditions},
     }
+    if r.grid is not None:                       # not measured on the holdout
+        out["grid_sharpes"] = r.grid["sharpe"].tolist()
+        out["phase_sharpes"] = r.phases["sharpe"].tolist()
+    if r.tranches > 1:
+        out["tranches"], out["max_weight"] = r.tranches, r.max_weight
+    return out
 
 
 def verify_panel(panel, cfg, proba, positions, mean_auc: float,

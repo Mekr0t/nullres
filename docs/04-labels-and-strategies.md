@@ -130,6 +130,7 @@ and shorts the ten lowest, equal weight, and resets the book once a week.
 |---|---|---|
 | `momentum` | log return over 30 days, ending one day ago | recent winners keep outperforming |
 | `carry` | minus the funding settled per day over the last 7 days | whoever pays to stay in is on the crowded side |
+| `carry_staggered` | as `carry`, held as seven capped tranches (below) | as `carry`, without leaning on one weekday or a few coins |
 | `relative_strength` | what BTC does not explain of the 30-day return ending one day ago, over that residual's own noise | a coin's own trend persists better than one borrowed from BTC |
 | `reversal` | minus the 3-day log return, over the coin's usual 3-day noise | short-term losers bounce relative to winners |
 
@@ -145,6 +146,25 @@ sit at exactly the default funding rate for weeks, so equal scores are common:
 the coin with the higher trailing dollar volume gets the place, on both sides,
 because it is cheaper to trade. The report says how often that decided.
 
+`carry_staggered` has carry's score, primary setting and grid, and another book:
+
+1. Seven weekly books of the usual kind, their schedules a day (6 bars) apart,
+   averaged, each counting one seventh.
+2. Every weight clipped to 5% of equity, whatever the number of coins per side.
+   The excess is not redistributed; it stays in cash.
+3. On every bar the larger side is scaled down to the gross of the smaller, so
+   the book stays dollar neutral and gross can be below 2. An empty side means a
+   flat book.
+4. One account: the whole net book is reset to target once a day. That trades
+   the drift back and is charged for it.
+
+Its schedule repeats after a day, so its phases are shifts of 0 to 5 bars (the
+hour of the day), and at least five of the six must be positive. It was designed
+on 2026-12-27 **after** seeing `carry`'s results on the same coins and years,
+namely their spread over rebalance days and their dependence on three coins. Its
+result up to 2025 is therefore not independent evidence; only later data can
+test it.
+
 ```bash
 python -m nullres xrule -c configs/xrule_4h.toml --rule momentum
 ```
@@ -159,7 +179,7 @@ can be liquidated, and is measured on the window `xsec` measures its model on.
 | test | what it asks |
 |---|---|
 | neighbourhood | three settings of the rule x 5, 10 and 15 coins per side |
-| rebalance phase | the same book on a schedule shifted by 0, 6, ... 36 bars: is it the rule or the weekday? |
+| rebalance phase | the same book on a schedule shifted by 0, 6, ... 36 bars (0 to 5 for `carry_staggered`): is it the rule or the weekday? |
 | costs | flat slippage and impact both doubled |
 | concentration | the three coins that earned the most removed |
 | bootstrap | 42-bar blocks of the net returns, 2,000 resamples |
@@ -171,15 +191,31 @@ The verdict is mechanical:
   Sharpe of the nine neighbourhood cells is not above zero.
 - **SURVIVED** only if all of these hold as well: deflated Sharpe above zero at
   the ledger's trial count; 5th bootstrap percentile above zero; median Sharpe
-  over the seven phases above zero, with at least six of them positive; Sharpe
-  above zero with doubled slippage and without the top three coins; at least two
-  years with a gain and at most one with a loss.
+  over the phases above zero, with all but at most one of them positive (six of
+  seven, or five of six for `carry_staggered`); Sharpe above zero with doubled
+  slippage and without the top three coins; at least two years with a gain and at
+  most one with a loss.
 - **INCONCLUSIVE** otherwise, with the conditions that failed.
 
 Surviving means one thing: the rule is worth the 2026 holdout, and after that
 paper trading. `xrule` refuses to read past 2025-12 without `--holdout`, because
 data can only be unseen once. The ledger counts nine trials per rule. The other
 runs are stress tests of the same hypothesis, not further chances to find one.
+
+With `--holdout`, `data.end` must be 2026-12, since a freely chosen end date is a
+way of tuning, and calendar 2026 alone is judged. For the same reason the start,
+the bar interval, the universe month and `--top-n` must be the ones used up to
+2025. Earlier bars serve only as
+history for the ranking. Only the primary setting is measured: no neighbourhood
+and no phases, which would each be another look. The ledger counts one trial.
+
+- **KILLED** if the book is liquidated or its net Sharpe is not above zero.
+- **SURVIVED** if its Sharpe is also above zero with slippage and impact doubled.
+- **INCONCLUSIVE** otherwise.
+
+Everything else is reported and decides nothing. One year cannot prove an edge:
+the standard error of an annual Sharpe is about 1, so a rule with no edge passes
+roughly half the time. SURVIVED there means paper trading only.
 
 ---
 

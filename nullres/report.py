@@ -753,14 +753,24 @@ def xrule_body(result: XruleResult) -> str:
     """The primary book, every stress test, and the verdict with its values."""
     r, cfg = result, result.cfg
     measured = r.window.index[r.window]
+    window = "holdout window" if r.holdout else "out-of-sample window"
+    book = (f"primary: {_setting(r.params)}, {r.top_k} long / {r.top_k} short, "
+            f"rebalanced every {r.rebalance} bars")
+    rankings = "rebalances"
+    if r.tranches > 1:
+        step = r.rebalance // r.tranches
+        book += (f"\n  in each of {r.tranches} tranches {step} bars apart, "
+                 f"averaged; at most {r.max_weight:.0%} of equity per coin;"
+                 f"\n  one account, reset to target every {step} bars and charged "
+                 f"for it")
+        rankings = "tranche rankings"
     lines = ["", f"{len(r.panel.symbols)} symbols, {len(r.panel.delisted)} of them "
                  f"delisted before the sample ended",
              str(r.survivorship),
-             f"out-of-sample window: {measured[0]:%Y-%m-%d} .. "
+             f"{window}: {measured[0]:%Y-%m-%d} .. "
              f"{measured[-1]:%Y-%m-%d} ({len(measured):,} bars)",
-             f"primary: {_setting(r.params)}, {r.top_k} long / {r.top_k} short, "
-             f"rebalanced every {r.rebalance} bars",
-             f"ties: in {r.tie_share:.0%} of {r.n_rebalances} rebalances equal "
+             book,
+             f"ties: in {r.tie_share:.0%} of {r.n_rebalances} {rankings} equal "
              f"scores straddled the cut-off and volume decided"]
 
     lines += _banner("RESULTS")
@@ -777,12 +787,15 @@ def xrule_body(result: XruleResult) -> str:
         lines.append(f"Against BTC, per bar: beta {r.market['beta']:.2f}, "
                      f"correlation {r.market['correlation']:.2f}")
 
-    settings = [c for c in r.grid.columns if c in r.params]
-    grid = [(f"{_setting({c: row[c] for c in settings})}, k={row['top_k']:.0f}", row)
-            for _, row in r.grid.iterrows()]
-    lines += _stress("neighbourhood", grid)
-    lines += _stress("rebalance phase", [(f"{row['offset']:.0f} bars later", row)
-                                         for _, row in r.phases.iterrows()])
+    if r.grid is not None:
+        settings = [c for c in r.grid.columns if c in r.params]
+        grid = [(f"{_setting({c: row[c] for c in settings})}, k={row['top_k']:.0f}",
+                 row) for _, row in r.grid.iterrows()]
+        lines += _stress("neighbourhood", grid)
+    if r.phases is not None:
+        lines += _stress("rebalance phase", [
+            (f"{row['offset']:.0f} bar{'' if row['offset'] == 1 else 's'} later", row)
+            for _, row in r.phases.iterrows()])
     lines += _stress("stress", [
         ("slippage and impact doubled", r.doubled_costs),
         (f"without {', '.join(r.top_coins.index)}", r.without_top)])
@@ -808,12 +821,24 @@ def xrule_body(result: XruleResult) -> str:
     lines += ["", f"Deflated at {r.n_trials:,} variants across the run ledger."]
     if r.trials_caveat:
         lines.append(r.trials_caveat)
-    lines.append({
-        "KILLED": "The rule does not pay on its own terms. Write down why.",
-        "SURVIVED": "Survived means one thing: worth the 2026 holdout, then paper "
-                    "trading.\nIt is not a reason to trade.",
-    }.get(r.verdict, "Not dead and not shown to work. Failed: "
-                     + ", ".join(c.name for c in r.failed) + "."))
+    failed = ("Not dead and not shown to work. Failed: "
+              + ", ".join(c.name for c in r.failed) + ".")
+    if r.holdout:
+        lines += ["This was the holdout: 2026 alone was judged. One year cannot "
+                  "prove an edge.",
+                  "The standard error of an annual Sharpe is about 1, so a rule "
+                  "with no edge passes", "roughly half the time."]
+        lines.append({
+            "KILLED": "The rule did not pay in 2026. Write down why.",
+            "SURVIVED": "SURVIVED means paper trading only. It is not a reason to "
+                        "trade.",
+        }.get(r.verdict, failed))
+    else:
+        lines.append({
+            "KILLED": "The rule does not pay on its own terms. Write down why.",
+            "SURVIVED": "Survived means one thing: worth the 2026 holdout, then "
+                        "paper trading.\nIt is not a reason to trade.",
+        }.get(r.verdict, failed))
     lines += ledger_line(r.record)
     return "\n".join(lines)
 

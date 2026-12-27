@@ -12,9 +12,17 @@ moved after the fact is a search.
     top coins  the three that earned the most removed from the universe
     bootstrap  42-bar blocks of the net returns, 2,000 resamples
 
+A rule may register another shape of book (`CrossRule.tranches`, `max_weight`):
+see `rule_book`. Its schedule repeats every REBALANCE // tranches bars, so its
+phases are every bar of that period, and all but at most one must be positive.
+
 Every book is worth zero outside the walk-forward test folds of the config, the
 same window `nullres xsec` measures its model on. Inside it the book is invested
 from the first bar, on the ranking of the last rebalance before it.
+
+The holdout is judged on its own window, on the primary setting alone: no grid
+and no phases, which would each be another look at data that is new only once.
+Its verdict is `decide_holdout`.
 """
 
 from __future__ import annotations
@@ -50,6 +58,8 @@ SEED = 0
 #: What one run adds to the multiple-testing count. The stress tests question
 #: one hypothesis from several sides; they are not further chances to find one.
 VARIANTS = len(GRID_TOP_K) * 3
+#: The holdout measures the primary and nothing around it.
+HOLDOUT_VARIANTS = 1
 
 #: Where the search for the break-even cost multiple gives up.
 MAX_COST_MULTIPLE = 20.0
@@ -76,11 +86,13 @@ class Evidence:
     years_losing: int
 
 
-def decide(e: Evidence) -> tuple[str, list[Condition]]:
+def decide(e: Evidence, n_phases: int = len(PHASES)
+           ) -> tuple[str, list[Condition]]:
     """KILLED, SURVIVED or INCONCLUSIVE, with every condition behind it.
 
     A failed `kills` condition is KILLED. SURVIVED needs all of them. Anything
     else is INCONCLUSIVE. A value that is not a number fails its condition.
+    All but at most one of the `n_phases` schedules must be positive.
     """
     conditions = [
         Condition("primary liquidated", e.liquidated, "no", not e.liquidated, True),
@@ -93,8 +105,8 @@ def decide(e: Evidence) -> tuple[str, list[Condition]]:
                   e.bootstrap_p5 > 0),
         Condition("median Sharpe over the phases", e.phase_median, "> 0",
                   e.phase_median > 0),
-        Condition(f"phases with Sharpe > 0, of {len(PHASES)}", e.phases_positive,
-                  ">= 6", e.phases_positive >= 6),
+        Condition(f"phases with Sharpe > 0, of {n_phases}", e.phases_positive,
+                  f">= {n_phases - 1}", e.phases_positive >= n_phases - 1),
         Condition("Sharpe with slippage doubled", e.doubled_cost_sharpe, "> 0",
                   e.doubled_cost_sharpe > 0),
         Condition(f"Sharpe without the top {TOP_COINS} coins",
@@ -104,11 +116,31 @@ def decide(e: Evidence) -> tuple[str, list[Condition]]:
         Condition("years with a loss", e.years_losing, "<= 1",
                   e.years_losing <= 1),
     ]
+    return _verdict(conditions), conditions
+
+
+def decide_holdout(liquidated: bool, sharpe: float, doubled_cost_sharpe: float
+                   ) -> tuple[str, list[Condition]]:
+    """The verdict on the holdout year, from the primary book alone.
+
+    KILLED if it is liquidated or its net Sharpe is not above zero; SURVIVED if
+    also positive with slippage doubled; else INCONCLUSIVE. NaN fails.
+    """
+    conditions = [
+        Condition("primary liquidated", liquidated, "no", not liquidated, True),
+        Condition("primary net Sharpe", sharpe, "> 0", sharpe > 0, True),
+        Condition("Sharpe with slippage doubled", doubled_cost_sharpe, "> 0",
+                  doubled_cost_sharpe > 0),
+    ]
+    return _verdict(conditions), conditions
+
+
+def _verdict(conditions: list[Condition]) -> str:
     if any(c.kills and not c.passed for c in conditions):
-        return "KILLED", conditions
+        return "KILLED"
     if all(c.passed for c in conditions):
-        return "SURVIVED", conditions
-    return "INCONCLUSIVE", conditions
+        return "SURVIVED"
+    return "INCONCLUSIVE"
 
 
 # ---------------------------------------------------------------------------
@@ -126,29 +158,73 @@ def oos_window(times: pd.DatetimeIndex, cfg) -> pd.Series:
 
 
 def rule_book(scores: pd.Series, panel: Panel, window: pd.Series,
-              top_k: int = TOP_K, offset: int = 0) -> pd.DataFrame:
+              top_k: int = TOP_K, offset: int = 0, tranches: int = 1,
+              max_weight: float | None = None) -> pd.DataFrame:
     """Target weights for one rule. Zero outside the window.
 
     Equal scores go to the coin with the higher trailing dollar volume, on both
     sides: many perps sit at exactly the default funding rate for weeks, and
     the more liquid one is cheaper to trade.
+
+    With `tranches` > 1 the book is the average of that many weekly books, the
+    first delayed by `offset` bars and each next one by another
+    REBALANCE // tranches. A tranche that has not started counts as empty. With
+    `max_weight` each weight is then clipped to it and the excess stays in cash,
+    and on every bar the larger side is scaled down to the gross of the smaller,
+    so gross can be below 2. A book with an empty side is flat.
+
+    The result is ONE account, not `tranches` sub-accounts: it has to be
+    backtested with rebalance=REBALANCE // tranches and offset=`offset`, which
+    resets the whole net book to target that often (once a day for seven
+    tranches of 4h bars). That reset trades back the drift of the positions, and
+    the backtest charges for it.
     """
-    book = panel_positions(scores, panel, top_k=top_k, rebalance=REBALANCE,
-                           offset=offset, tie_break=panel.adv_usd)
+    step = REBALANCE // tranches
+    books = [panel_positions(scores, panel, top_k=top_k, rebalance=REBALANCE,
+                             offset=offset + j * step, tie_break=panel.adv_usd)
+             for j in range(tranches)]
+    book = books[0] if tranches == 1 else sum(books[1:], books[0]) / tranches
+    if max_weight is not None:
+        book = _capped(book, max_weight)
     book.loc[~window.to_numpy()] = 0.0
     return book
 
 
+def _capped(book: pd.DataFrame, max_weight: float) -> pd.DataFrame:
+    """Clip to +/-`max_weight`, then shrink the larger side to the smaller."""
+    weights = np.clip(book.to_numpy(), -max_weight, max_weight)
+    long = np.where(weights > 0, weights, 0.0).sum(axis=1)
+    short = -np.where(weights < 0, weights, 0.0).sum(axis=1)
+    smaller = np.minimum(long, short)
+    # Never above 1, so no weight grows past the cap again.
+    shrink_long, shrink_short = (
+        np.divide(smaller, side, out=np.zeros_like(side), where=side > 0)[:, None]
+        for side in (long, short))
+    return pd.DataFrame(
+        weights * np.where(weights > 0, shrink_long, shrink_short),
+        index=book.index, columns=book.columns)
+
+
+def phase_offsets(tranches: int = 1) -> tuple[int, ...]:
+    """The schedule delays, in bars, that give different books.
+
+    A weekly book is tried every 6 bars. A tranched one repeats after
+    REBALANCE // tranches bars, so every bar of that period is tried.
+    """
+    return PHASES if tranches == 1 else tuple(range(REBALANCE // tranches))
+
+
 def tie_share(scores: pd.Series, panel: Panel, window: pd.Series,
-              top_k: int = TOP_K) -> tuple[float, int]:
+              top_k: int = TOP_K, step: int = REBALANCE) -> tuple[float, int]:
     """Share of rebalances in which equal scores fell on both sides of a cut-off.
 
     There the book was picked by volume, not by the rule. Also returns how many
-    rebalances inside the window had enough coins to rank.
+    rebalances inside the window had enough coins to rank. `step` is the number
+    of bars between rankings: less than REBALANCE for a tranched book.
     """
     wide = scores.unstack("symbol").reindex(panel.times).to_numpy()
     tied = ranked = 0
-    for i in range(0, len(wide), REBALANCE):
+    for i in range(0, len(wide), step):
         row = np.sort(wide[i][~np.isnan(wide[i])])
         if not window.iloc[i] or len(row) < 2 * top_k:
             continue
@@ -249,17 +325,26 @@ def breakeven_multiple(sharpe_at) -> float:
 # ---------------------------------------------------------------------------
 
 def run_battery(panel: Panel, cfg, rule: str, n_trials: int,
-                verbose: bool = True) -> dict[str, Any]:
-    """Every measurement and the verdict, as the fields of `XruleResult`."""
+                verbose: bool = True,
+                holdout_from: pd.Timestamp | None = None) -> dict[str, Any]:
+    """Every measurement and the verdict, as the fields of `XruleResult`.
+
+    With `holdout_from` the measured window is every bar from there to the end
+    of the panel, `grid` and `phases` are None and `decide_holdout` decides.
+    """
     spec, bpy = CROSS_RULES[rule], cfg.data.bars_per_year
-    window = oos_window(panel.times, cfg)
+    holdout = holdout_from is not None
+    window = (pd.Series(panel.times >= holdout_from, index=panel.times)
+              if holdout else oos_window(panel.times, cfg))
+    shape = dict(tranches=spec.tranches, max_weight=spec.max_weight)
+    step = REBALANCE // spec.tranches          # between resets of the account
 
     def say(text: str) -> None:
         if verbose:
             log.info("  %s", text)
 
     def simulate(book, cost=cfg.cost, offset=0, detail=False):
-        return backtest_panel(book, panel, cost, rebalance=REBALANCE,
+        return backtest_panel(book, panel, cost, rebalance=step,
                               margin=cfg.margin, offset=offset, detail=detail)
 
     def measure(book, cost=cfg.cost, offset=0) -> dict:
@@ -269,11 +354,13 @@ def run_battery(panel: Panel, cfg, rule: str, n_trials: int,
         return {**setting, **{k: metrics[k] for k in (
             "sharpe", "total_return", "max_dd", "liquidated")}}
 
+    def score(params: dict) -> pd.Series:
+        return cross_scores(rule, panel.closes, panel.settlements, panel.tradable,
+                            cfg.data.interval, params)
+
     say("primary book")
-    scores = [cross_scores(rule, panel.closes, panel.settlements, panel.tradable,
-                           cfg.data.interval, params) for params in spec.grid]
-    signal = scores[spec.grid.index(spec.primary)]
-    book = rule_book(signal, panel, window)
+    signal = score(spec.primary)
+    book = rule_book(signal, panel, window, **shape)
     if not book.to_numpy().any():
         raise InsufficientDataError(
             f"the {rule} rule never had {2 * TOP_K} coins to rank, so there is "
@@ -285,17 +372,22 @@ def run_battery(panel: Panel, cfg, rule: str, n_trials: int,
     reference = panel.ret_next.get("BTCUSDT")
     exposure = None if reference is None else market_exposure(returns, reference)
     years = by_period(result, bpy, mask=window)
-    ties, rebalances = tie_share(signal, panel, window)
+    ties, rebalances = tie_share(signal, panel, window, step=step)
 
-    say("neighbourhood")
-    grid = pd.DataFrame([
-        row(measure(rule_book(s, panel, window, top_k=k)), **params, top_k=k)
-        for params, s in zip(spec.grid, scores) for k in GRID_TOP_K])
+    grid = phases = None
+    if not holdout:
+        say("neighbourhood")
+        grid = pd.DataFrame([
+            row(measure(rule_book(s, panel, window, top_k=k, **shape)),
+                **params, top_k=k)
+            for params, s in zip(spec.grid, map(score, spec.grid))
+            for k in GRID_TOP_K])
 
-    say("rebalance phases")
-    phases = pd.DataFrame([
-        row(measure(rule_book(signal, panel, window, offset=o), offset=o), offset=o)
-        for o in PHASES])
+        say("rebalance phases")
+        phases = pd.DataFrame([
+            row(measure(rule_book(signal, panel, window, offset=o, **shape),
+                        offset=o), offset=o)
+            for o in phase_offsets(spec.tranches)])
 
     say("costs")
 
@@ -310,7 +402,7 @@ def run_battery(panel: Panel, cfg, rule: str, n_trials: int,
     say("without the top coins")
     top = by_coin.head(TOP_COINS)
     rest = signal[~signal.index.get_level_values("symbol").isin(top.index)]
-    without_top = measure(rule_book(rest, panel, window))
+    without_top = measure(rule_book(rest, panel, window, **shape))
 
     say("bootstrap and benchmarks")
     bootstrap = bootstrap_sharpe(returns, bpy)
@@ -318,23 +410,27 @@ def run_battery(panel: Panel, cfg, rule: str, n_trials: int,
         panel, cfg.cost, panel.times[window], rebalance=REBALANCE,
         margin=cfg.margin).items()}
 
-    gains = years["total_return"] if len(years) else pd.Series(dtype="float64")
-    verdict, conditions = decide(Evidence(
-        liquidated=primary["liquidated"] is not None,
-        sharpe=primary["sharpe"],
-        # skipna=False: a cell that could not be measured must not pass.
-        grid_median=float(grid["sharpe"].median(skipna=False)),
-        deflated_sharpe=primary["deflated_sharpe"],
-        bootstrap_p5=bootstrap["p5"],
-        phase_median=float(phases["sharpe"].median(skipna=False)),
-        phases_positive=int((phases["sharpe"] > 0).sum()),
-        doubled_cost_sharpe=doubled["sharpe"],
-        without_top_sharpe=without_top["sharpe"],
-        years_positive=int((gains > 0).sum()),
-        years_losing=int((gains < 0).sum()),
-    ))
+    if holdout:
+        verdict, conditions = decide_holdout(
+            primary["liquidated"] is not None, primary["sharpe"], doubled["sharpe"])
+    else:
+        gains = years["total_return"] if len(years) else pd.Series(dtype="float64")
+        verdict, conditions = decide(Evidence(
+            liquidated=primary["liquidated"] is not None,
+            sharpe=primary["sharpe"],
+            # skipna=False: a cell that could not be measured must not pass.
+            grid_median=float(grid["sharpe"].median(skipna=False)),
+            deflated_sharpe=primary["deflated_sharpe"],
+            bootstrap_p5=bootstrap["p5"],
+            phase_median=float(phases["sharpe"].median(skipna=False)),
+            phases_positive=int((phases["sharpe"] > 0).sum()),
+            doubled_cost_sharpe=doubled["sharpe"],
+            without_top_sharpe=without_top["sharpe"],
+            years_positive=int((gains > 0).sum()),
+            years_losing=int((gains < 0).sum()),
+        ), n_phases=len(phases))
     return dict(
-        params=dict(spec.primary), top_k=TOP_K, rebalance=REBALANCE,
+        params=dict(spec.primary), top_k=TOP_K, rebalance=REBALANCE, **shape,
         window=window, positions=book, primary=primary, sources=sources,
         by_coin=by_coin, market=exposure, grid=grid, phases=phases, years=years,
         doubled_costs=doubled, breakeven_multiple=breakeven, top_coins=top,

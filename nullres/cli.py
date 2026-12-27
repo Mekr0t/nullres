@@ -334,7 +334,7 @@ def build_parser() -> argparse.ArgumentParser:
     xrule = add("xrule")
     _add_config_options(xrule, "configs/xrule_4h.toml")
     xrule.add_argument("--rule", "-r", default=None, metavar="NAME",
-                       help="which rule to test: momentum, carry, "
+                       help="which rule to test: momentum, carry, carry_staggered, "
                             "relative_strength or reversal (needed)")
     xrule.add_argument("--universe", default="2021-12", metavar="YYYY-MM",
                        help="enumerate the universe from the archive as of this "
@@ -342,8 +342,9 @@ def build_parser() -> argparse.ArgumentParser:
     xrule.add_argument("--top-n", type=int, default=40, metavar="N",
                        help="keep the top-N by TRAILING dollar volume [40]")
     xrule.add_argument("--holdout", action="store_true",
-                       help=f"allow data.end past {api.LAST_RESEARCH_MONTH}. The "
-                            f"holdout can be looked at once; the ledger records it")
+                       help=f"judge calendar 2026 alone, on the primary setting "
+                            f"(needs data.end={api.HOLDOUT_END}). It can be looked "
+                            f"at once; the ledger records it")
 
     log = add("log")
     log.add_argument("--verdict", default=None,

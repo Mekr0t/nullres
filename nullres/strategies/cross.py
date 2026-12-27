@@ -10,6 +10,11 @@ turns a test into a search. momentum and carry came first, with nothing known;
 relative_strength and reversal were written down after those two had been run,
 so whoever chose them already knew how the same coins and years treated momentum.
 
+carry_staggered was designed on 2026-12-27 AFTER seeing carry's results on the
+same coins and years, namely their spread over rebalance days and their
+dependence on three coins. What it shows up to 2025 is therefore not independent
+evidence. Only later data can test it.
+
 momentum: log(close[t-skip] / close[t-skip-lookback]).
     Hypothesis: the coins that outperformed over the last weeks keep doing so,
     because attention and flows arrive gradually. The skipped day keeps
@@ -25,6 +30,12 @@ carry: -(settled funding over the window / days in it).
     funding often accompanies a strong trend, so the short leg can be run over
     by far more than the funding it collects, and very negative funding can
     mean a coin that is falling for good reason.
+
+carry_staggered: the score, primary and grid of carry, held as another book.
+    Seven weekly books one day apart are averaged, so that no single rebalance
+    day decides, and no coin may weigh more than MAX_WEIGHT, so that no few
+    coins do. `rulebattery.rule_book` builds it. Hypothesis: carry's. Why it
+    might fail: carry's reasons, and the cap leaves money in cash.
 
 relative_strength: momentum of what BTC does not explain, per unit of noise.
     With per-bar log returns r (coin) and b (BTCUSDT), beta is the OLS slope,
@@ -234,11 +245,19 @@ def reversal(closes: pd.DataFrame, funding: dict[str, pd.DataFrame] | None,
     return _finish(-move / (noise * np.sqrt(lookback)), closes, tradable)
 
 
+# Largest weight of one coin in a capped book, as a share of equity. The same
+# for every number of coins per side.
+MAX_WEIGHT = 0.05
+
+
 @dataclass(frozen=True)
 class CrossRule:
     score: Callable[..., pd.Series]
     primary: dict[str, float]
     grid: tuple[dict[str, float], ...]
+    # The shape of the book. The defaults are one weekly book without a cap.
+    tranches: int = 1                    # weekly books, evenly apart, averaged
+    max_weight: float | None = None
 
 
 CROSS_RULES: dict[str, CrossRule] = {
@@ -251,6 +270,13 @@ CROSS_RULES: dict[str, CrossRule] = {
         carry,
         primary={"window_days": 7},
         grid=tuple({"window_days": d} for d in (3, 7, 21)),
+    ),
+    "carry_staggered": CrossRule(
+        carry,
+        primary={"window_days": 7},
+        grid=tuple({"window_days": d} for d in (3, 7, 21)),
+        tranches=7,
+        max_weight=MAX_WEIGHT,
     ),
     "relative_strength": CrossRule(
         relative_strength,

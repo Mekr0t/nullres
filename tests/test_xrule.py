@@ -23,7 +23,7 @@ from nullres.config import (
     CostConfig, DataConfig, LabelConfig, RunConfig, SplitConfig, load_config,
 )
 from nullres.crosssec import Panel, backtest_panel, load_rule_panel, panel_positions
-from nullres.errors import ConfigError, InsufficientDataError
+from nullres.errors import ConfigError, DataUnavailableError, InsufficientDataError
 from nullres.runlog import count_trials, find_similar, load_runs
 from nullres.strategies.cross import CROSS_RULES, cross_scores
 from tests import test_crosssec_causality as ml
@@ -43,20 +43,21 @@ def make_cfg() -> RunConfig:
         cost=CostConfig(fee_bps=5.0, slippage_bps=3.0, impact_coef=1.0))
 
 
-def world(drift: float = 0.0, seed: int = 0):
+def world(drift: float = 0.0, seed: int = 0, times: pd.DatetimeIndex = TIMES):
     """(bars, funding) per coin. `drift` spreads the coins' trends per bar."""
     bars, funding = {}, {}
-    settled = pd.date_range(TIMES[0], TIMES[-1], freq="8h")
+    n = len(times)
+    settled = pd.date_range(times[0], times[-1], freq="8h")
     for j, coin in enumerate(COINS):
         rng = np.random.default_rng([seed, j])
         trend = drift * ((j * 7) % 36 / 17.5 - 1.0)
-        close = 100 * np.exp(np.cumsum(rng.normal(trend, 0.008, N)))
+        close = 100 * np.exp(np.cumsum(rng.normal(trend, 0.008, n)))
         open_ = np.r_[100.0, close[:-1]]
         bars[coin] = pd.DataFrame({
             "open": open_, "high": np.maximum(open_, close) * 1.002,
             "low": np.minimum(open_, close) * 0.998, "close": close,
-            "volume": 1e8 * 0.95 ** j * rng.uniform(0.9, 1.1, N) / close,
-            "trades": 1_000.0}, index=TIMES)
+            "volume": 1e8 * 0.95 ** j * rng.uniform(0.9, 1.1, n) / close,
+            "trades": 1_000.0}, index=times)
         # Half of the coins sit at the default rate, as real ones do.
         rate = 1e-4 if j % 2 else rng.normal(1e-4, 1e-4, len(settled)).round(8)
         funding[coin] = pd.DataFrame({"funding_rate": rate}, index=settled)
@@ -288,9 +289,10 @@ def test_no_position_depends_on_anything_after_it(monkeypatch, rule):
         for params in CROSS_RULES[rule].grid:
             scores = signal(panel, rule, params)
             for k in B.GRID_TOP_K:
-                yield B.rule_book(scores, panel, window, top_k=k)
-        for offset in B.PHASES:
-            yield B.rule_book(signal(panel, rule), panel, window, offset=offset)
+                yield B.rule_book(scores, panel, window, top_k=k, **shape(rule))
+        for offset in B.phase_offsets(CROSS_RULES[rule].tranches):
+            yield B.rule_book(signal(panel, rule), panel, window, offset=offset,
+                              **shape(rule))
 
     seen = 0
     for a, b in zip(books(bars, funding), books(other_bars, other_funding)):
@@ -299,7 +301,127 @@ def test_no_position_depends_on_anything_after_it(monkeypatch, rule):
         assert a.iloc[:cut + 1].to_numpy().any()
         assert not a.iloc[cut + 1:].equals(b.iloc[cut + 1:])    # it did bite
         seen += 1
-    assert seen == 16
+    assert seen == 9 + len(B.phase_offsets(CROSS_RULES[rule].tranches))
+
+
+# ---------------------------------------------------------------------------
+# The staggered book
+# ---------------------------------------------------------------------------
+
+def shape(rule):
+    spec = CROSS_RULES[rule]
+    return {"tranches": spec.tranches, "max_weight": spec.max_weight}
+
+
+def by_hand(scores, panel, window, top_k, offset):
+    """The `carry_staggered` book, one coin and one bar at a time."""
+    wide = scores.unstack("symbol").reindex(panel.times)
+    coins = list(wide.columns)
+    value, volume = wide.to_numpy(), panel.adv_usd[coins].to_numpy()
+    alive = panel.tradable[coins].to_numpy()
+    total = np.zeros(value.shape)
+    for j in range(7):
+        start, held = offset + 6 * j, {}
+        for t in range(start, len(value)):
+            if (t - start) % 42 == 0:
+                ranked = [c for c in range(len(coins)) if not np.isnan(value[t, c])]
+                if len(ranked) >= 2 * top_k:
+                    liquid = np.nan_to_num(volume[t], nan=-np.inf)
+                    longs = sorted(ranked, key=lambda c: (-value[t, c], -liquid[c]))
+                    longs = longs[:top_k]
+                    rest = [c for c in ranked if c not in longs]
+                    shorts = sorted(rest, key=lambda c: (value[t, c], -liquid[c]))
+                    held = {**dict.fromkeys(longs, 1), **dict.fromkeys(shorts[:top_k], -1)}
+            sizes = {side: sum(1 for c, s in held.items() if s == side and alive[t, c])
+                     for side in (1, -1)}
+            if sizes[1] and sizes[-1]:
+                for c, side in held.items():
+                    if alive[t, c]:
+                        total[t, c] += side / sizes[side] / 7
+    out = np.zeros(value.shape)
+    for t in np.flatnonzero(window.to_numpy()):
+        row = [min(max(w, -0.05), 0.05) for w in total[t]]
+        long = sum(w for w in row if w > 0)
+        short = -sum(w for w in row if w < 0)
+        if long > 0 and short > 0:
+            smaller = min(long, short)
+            out[t] = [w * smaller / (long if w > 0 else short) for w in row]
+    return pd.DataFrame(out, index=panel.times, columns=coins), total
+
+
+def test_the_registered_shapes():
+    spec = CROSS_RULES["carry_staggered"]
+    carry = CROSS_RULES["carry"]
+    assert (spec.score, spec.primary, spec.grid) == (carry.score, carry.primary,
+                                                     carry.grid)
+    assert (spec.tranches, spec.max_weight) == (7, 0.05)
+    for name in set(CROSS_RULES) - {"carry_staggered"}:
+        assert shape(name) == {"tranches": 1, "max_weight": None}
+    assert B.phase_offsets(1) == tuple(range(0, 42, 6))
+    assert B.phase_offsets(7) == (0, 1, 2, 3, 4, 5)
+
+
+@pytest.mark.parametrize("top_k, offset", [(5, 0), (10, 0), (10, 4), (15, 0)])
+def test_the_staggered_book_by_hand(walk, top_k, offset):
+    scores = signal(walk, "carry")
+    window = B.oos_window(walk.times, make_cfg())
+    book = B.rule_book(scores, walk, window, top_k=top_k, offset=offset,
+                       **shape("carry_staggered"))
+    expected, unclipped = by_hand(scores, walk, window, top_k, offset)
+    np.testing.assert_allclose(book[expected.columns], expected, rtol=0, atol=1e-12)
+
+    assert np.abs(unclipped[window.to_numpy()]).max() > 0.05 + 1e-3   # it binds
+    assert book.abs().to_numpy().max() <= 0.05
+    assert np.abs(book.sum(axis=1)).max() < 1e-12
+    gross = book[window].abs().sum(axis=1)
+    assert 0 < gross.min() and gross.max() <= 2 and gross.min() < 2 - 1e-3
+    assert not book[~window].to_numpy().any()
+
+
+def test_a_shift_of_six_bars_is_the_same_staggered_book(walk):
+    scores = signal(walk, "carry")
+    window = pd.Series(True, index=walk.times)
+    a, b = (B.rule_book(scores, walk, window, offset=o, **shape("carry_staggered"))
+            for o in (0, 6))
+    # From bar 42 every tranche of both books has started.
+    np.testing.assert_allclose(a.iloc[42:], b.iloc[42:], rtol=0, atol=1e-12)
+    assert a.iloc[42:].to_numpy().any()
+
+
+def test_a_book_with_an_empty_side_is_flat():
+    book = pd.DataFrame({"A": [0.2, 0.1], "B": [0.0, -0.02], "C": [0.01, 0.0]})
+    out = B._capped(book, 0.05)
+    assert not out.iloc[0].any()
+    np.testing.assert_allclose(out.iloc[1], [0.02, -0.02, 0.0])
+
+
+@pytest.mark.parametrize("rule", sorted(set(CROSS_RULES) - {"carry_staggered"}))
+def test_the_weekly_rules_keep_the_plain_book(walk, rule):
+    scores = signal(walk, rule)
+    window = B.oos_window(walk.times, make_cfg())
+    plain = panel_positions(scores, walk, top_k=10, rebalance=42, offset=12,
+                            tie_break=walk.adv_usd)
+    plain.loc[~window.to_numpy()] = 0.0
+    pd.testing.assert_frame_equal(
+        B.rule_book(scores, walk, window, offset=12, **shape(rule)), plain,
+        check_exact=True)
+
+
+def test_the_staggered_battery(walk):
+    cfg = make_cfg()
+    out = B.run_battery(walk, cfg, "carry_staggered", n_trials=9, verbose=False)
+    assert (out["tranches"], out["max_weight"], out["rebalance"]) == (7, 0.05, 42)
+    assert len(out["grid"]) == 9 and out["phases"]["offset"].tolist() == [*range(6)]
+    condition = next(c for c in out["conditions"] if c.name.startswith("phases"))
+    assert condition.name == "phases with Sharpe > 0, of 6"
+    assert condition.needs == ">= 5"
+    # One account, reset to target every 6 bars.
+    again = backtest_panel(out["positions"], walk, cfg.cost, rebalance=6)
+    assert (summarize(again, 2_190, 9, out["window"])["sharpe"]
+            == out["primary"]["sharpe"] == out["phases"]["sharpe"].iloc[0])
+    # Ties are counted over the daily rankings.
+    assert out["n_rebalances"] > 6 * int(out["window"].iloc[::42].sum())
+    assert out["n_rebalances"] <= int(out["window"].iloc[::6].sum())
 
 
 # ---------------------------------------------------------------------------
@@ -437,6 +559,26 @@ def test_each_condition_alone_flips_the_verdict(change, verdict):
     assert sum(not c.passed for c in conditions) == 1
 
 
+@pytest.mark.parametrize("positive, verdict", [(5, "SURVIVED"), (4, "INCONCLUSIVE")])
+def test_all_but_one_of_six_phases(positive, verdict):
+    assert B.decide(replace(PASSING, phases_positive=positive), n_phases=6)[0] == verdict
+
+
+@pytest.mark.parametrize("liquidated, sharpe, doubled, verdict", [
+    (False, 1.0, 0.5, "SURVIVED"),
+    (False, 1.0, 0.0, "INCONCLUSIVE"),
+    (False, 1.0, -1.0, "INCONCLUSIVE"),
+    (False, 1.0, float("nan"), "INCONCLUSIVE"),
+    (False, 0.0, 0.5, "KILLED"),
+    (False, -1.0, -2.0, "KILLED"),
+    (False, float("nan"), 0.5, "KILLED"),
+    (True, 1.0, 0.5, "KILLED"),
+])
+def test_the_holdout_verdict(liquidated, sharpe, doubled, verdict):
+    got, conditions = B.decide_holdout(liquidated, sharpe, doubled)
+    assert got == verdict and len(conditions) == 3
+
+
 def test_killing_beats_everything_else():
     worst = replace(PASSING, sharpe=-1.0, bootstrap_p5=-2.0, years_losing=3)
     assert B.decide(worst)[0] == "KILLED"
@@ -503,7 +645,15 @@ def test_no_book_is_an_error_not_a_verdict(walk):
     ({"end": "2026-01"}, {}, "holdout"),
     ({"end": "2026"}, {}, "holdout"),
     ({}, {"universe_month": "2022-01"}, "later than data.start"),
-    ({"end": "2025-12"}, {"holdout": True}, "does not reach"),
+    *[({"end": end}, {"holdout": True}, "freely chosen end")
+      for end in ("2025-12", "2026", "2026-06", "2026-11-30", "2026Q4", "2027-01",
+                  "2027")],
+    *[({"end": "2026-12", **change}, {"holdout": True, **kwargs}, message)
+      for change, kwargs, message in [
+          ({"start": "2022-01"}, {}, "data.start=2022-01"),
+          ({"interval": "1d"}, {}, "data.interval=1d"),
+          ({}, {"universe_month": "2021-11"}, "universe=2021-11"),
+          ({}, {"top_n": 30}, "top_n=30")]],
     ({"funding": False}, {}, "funding"),
     ({"metrics": True}, {}, "data.metrics=false"),
     ({}, {"rule": "value"}, "unknown rule"),
@@ -553,15 +703,155 @@ def test_ledger_and_cli(monkeypatch, tmp_path, capsys):
     assert not find_similar(cfg, [killed], args={"universe": "2021-12", "top_n": 34})
 
 
-def test_the_holdout_flag_is_recorded(monkeypatch, tmp_path):
-    stub(monkeypatch, *world(seed=3))
-    monkeypatch.chdir(tmp_path)
+# ---------------------------------------------------------------------------
+# The holdout
+# ---------------------------------------------------------------------------
+
+NEW_YEAR = pd.Timestamp("2026-01-01")
+HOLDOUT_TIMES = pd.date_range("2025-03-01", "2026-12-31 20:00", freq="4h", name="ts")
+
+
+@pytest.fixture
+def small_panel(monkeypatch):
+    """Let the holdout command run on the synthetic world instead of the real one."""
+    monkeypatch.setattr(api, "HOLDOUT_PANEL", {
+        **api.HOLDOUT_PANEL, "data.start": "2025-03", "top_n": 34})
+
+
+def holdout_cfg(end="2026-12"):
     cfg = make_cfg()
-    cfg.data.end = "2026-06"
-    result = api.xrule(cfg, "momentum", top_n=34, holdout=True, verbose=False)
+    cfg.data.start, cfg.data.end = "2025-03", end
+    return cfg
+
+
+@pytest.fixture(scope="module")
+def trending():
+    """Coins that keep their trends from 2025-03 to the end of 2026."""
+    with pytest.MonkeyPatch.context() as patch:
+        stub(patch, *world(drift=0.001, seed=1, times=HOLDOUT_TIMES))
+        return load_rule_panel(holdout_cfg(), COINS, verbose=False, top_n=34)
+
+
+def judge(panel, rule="momentum"):
+    return B.run_battery(panel, holdout_cfg(), rule, n_trials=1, verbose=False,
+                         holdout_from=NEW_YEAR)
+
+
+@pytest.mark.parametrize("rule", ["momentum", "carry_staggered"])
+def test_the_holdout_measures_2026_and_the_primary_only(monkeypatch, trending, rule):
+    measured = []
+    real = B.rule_book
+
+    def counted(*args, **kwargs):
+        measured.append(kwargs.get("top_k", 10))
+        assert not kwargs.get("offset")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(B, "rule_book", counted)
+    out = judge(trending, rule)
+    assert measured == [10, 10]                  # the primary, and without the top
+    assert out["grid"] is None and out["phases"] is None
+    window = out["window"]
+    assert window.index[window].equals(HOLDOUT_TIMES[HOLDOUT_TIMES >= NEW_YEAR])
+    assert out["years"]["period"].tolist() == ["2026"]
+    # Flat before the window, invested from its first bar.
+    assert not out["positions"][~window].to_numpy().any()
+    assert out["positions"][window].iloc[0].abs().sum() > 0
+    assert [c.name for c in out["conditions"]] == [
+        "primary liquidated", "primary net Sharpe", "Sharpe with slippage doubled"]
+
+
+def rewritten(panel, rows):
+    """The panel with every return reversed on `rows`; no ranking input changes."""
+    flip = pd.Series(rows, index=panel.times)
+    return replace(panel, ret_next=panel.ret_next.mask(flip, -panel.ret_next, axis=0))
+
+
+def test_profit_before_2026_does_not_count(trending):
+    before = trending.times < NEW_YEAR
+    base = judge(trending)
+    assert base["verdict"] == "SURVIVED"
+    other = judge(rewritten(replace(trending, funding=trending.funding.mask(
+        pd.Series(before, index=trending.times), 0.01, axis=0)), before))
+    # Equal up to rounding: the engine's running sums start before the window.
+    def same(a, b):
+        if isinstance(b, dict):
+            return a.keys() == b.keys() and all(same(a[k], b[k]) for k in b)
+        if isinstance(b, float):
+            return a == pytest.approx(b, rel=1e-9, abs=1e-12, nan_ok=True)
+        return a == b
+
+    for key in ("primary", "doubled_costs", "without_top", "sources", "bootstrap",
+                "breakeven_multiple", "market", "verdict"):
+        assert same(other[key], base[key]), key
+    for name, metrics in base["benchmarks"].items():
+        assert same(other["benchmarks"][name], metrics), name
+
+    # Gains up to 2025, loses in 2026: the whole window would pass, 2026 does not.
+    bad = rewritten(trending, ~before)
+    out = judge(bad)
+    assert out["verdict"] == "KILLED" and out["primary"]["total_return"] < 0
+    book = panel_positions(signal(bad), bad, top_k=10, tie_break=bad.adv_usd)
+    earlier = summarize(backtest_panel(book, bad, holdout_cfg().cost, rebalance=42),
+                        2_190, mask=pd.Series(before, index=bad.times))
+    assert earlier["sharpe"] > 1
+
+
+def test_the_holdout_command(monkeypatch, tmp_path, small_panel):
+    stub(monkeypatch, *world(seed=3, times=HOLDOUT_TIMES))
+    monkeypatch.chdir(tmp_path)
+    result = api.xrule(holdout_cfg("2026-12-31"), "carry_staggered", top_n=34,
+                       holdout=True, verbose=False)
     record = json.loads(next((tmp_path / "runs").glob("*.json")).read_text())
-    assert record["args"]["holdout"] is True
-    assert "HOLDOUT RUN" in report.format_xrule(result)
+    assert record["args"]["holdout"] is True and record["variants"] == 1
+    assert result.n_trials == 1
+    assert not {"grid_sharpes", "phase_sharpes"} & set(record["metrics"])
+    assert record["metrics"]["tranches"] == 7
+
+    text = report.format_xrule(result)
+    for words in ("HOLDOUT RUN", "holdout window: 2026-01-01 .. 2026-12-31",
+                  "2026 alone was judged", "roughly half the time", "7 tranches"):
+        assert words in text
+    assert "neighbourhood" not in text and "rebalance phase" not in text
+    assert "worth the 2026 holdout" not in text
+
+    for change, word in [({}, "paper trading only"),
+                         ({"sharpe": -0.1}, "did not pay in 2026"),
+                         ({"doubled_cost_sharpe": -0.1}, "Failed: Sharpe with")]:
+        numbers = {"liquidated": False, "sharpe": 1.0, "doubled_cost_sharpe": 1.0,
+                   **change}
+        verdict, conditions = B.decide_holdout(**numbers)
+        text = report.xrule_body(replace(result, verdict=verdict,
+                                         conditions=conditions))
+        assert f"VERDICT: {verdict}" in text and word in text
+        assert "paper trading only" in text or verdict != "SURVIVED"
+        assert "worth the 2026 holdout" not in text
+
+
+@pytest.mark.parametrize("times, message", [
+    (HOLDOUT_TIMES[:-1], "panel ends at"),
+    (HOLDOUT_TIMES[HOLDOUT_TIMES < "2026-12-01"], "panel ends at"),
+    (HOLDOUT_TIMES[HOLDOUT_TIMES >= NEW_YEAR], "history from before"),
+])
+def test_a_holdout_panel_that_does_not_cover_the_year_is_refused(
+        monkeypatch, tmp_path, small_panel, times, message):
+    stub(monkeypatch, *world(times=times))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises((DataUnavailableError, InsufficientDataError), match=message):
+        api.xrule(holdout_cfg(), "momentum", top_n=34, holdout=True, verbose=False)
+    assert not (tmp_path / "runs").exists()
+
+
+@pytest.mark.parametrize("n_missing", [1, len(COINS)])
+def test_a_holdout_without_december_funding_is_refused(
+        monkeypatch, tmp_path, small_panel, n_missing):
+    bars, funding = world(times=HOLDOUT_TIMES)
+    late = list(funding)[:n_missing]
+    stub(monkeypatch, bars, {s: f[f.index < "2026-12-01"] if s in late else f
+                             for s, f in funding.items()})
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(DataUnavailableError, match="funding settlement"):
+        api.xrule(holdout_cfg(), "momentum", top_n=34, holdout=True, verbose=False)
 
 
 def test_every_verdict_renders(walk, walk_battery):
