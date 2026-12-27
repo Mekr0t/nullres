@@ -514,6 +514,10 @@ side of the trade you find awkward, before believing anything it says.
   coin flip.
 - **Order-book imbalance and on-chain flows.** The remaining sources of
   genuinely new information, now that funding and open interest are in.
+- **Funding carry without a model.** INCONCLUSIVE, not dead: positive on all 7
+  rebalance days and in all 9 neighbouring settings, but Sharpe 0.41 is within
+  luck and three coins carry it. Momentum got the same verdict on much worse
+  evidence. See [the numbers](../RESEARCH.md#4-rules-without-a-model-momentum-and-funding-carry).
 - **Turning ranking skill into a book.** AUC 0.5627 across 136 symbols survived
   the correction. No construction tried so far makes money from it.
 - **The 46-feature wide panel.** Not re-run; needs about 6 hours of metrics

@@ -197,8 +197,10 @@ proved it.
 | funding / open interest | +0.012 AUC (p = 0.41), doesn't clear 24bps |
 | cross-sectional (11) | every model book loses; holding BTC beats all of them |
 | cross-sectional (136) | **AUC 0.5627, and the k=2 book is liquidated** |
+| momentum, no model | inconclusive: gone with doubled slippage or without 3 coins |
+| funding carry, no model | inconclusive: Sharpe 0.41, and nothing left without 3 coins |
 
-That last row is the one to read. The ranking signal is real and modest: mean
+The row with the AUC is the one to read. The ranking signal is real and modest: mean
 AUC 0.5627 with 5 of 5 folds above 0.5, 0.5010 on shuffled labels, and a median
 per-symbol AUC of 0.520 with 68 of 109 symbols above chance. The money is not
 there. On the same panel:
@@ -214,7 +216,7 @@ there. On the same panel:
 ```
 
 No cross-sectional long/short book beats buying and holding BTC, and no deflated
-Sharpe anywhere in the project is positive. The ledger holds **232 distinct trials**, and
+Sharpe anywhere in the project is positive. The ledger holds **250 distinct trials**, and
 `nullres` reads the count from it, so the correction applies itself rather than
 depending on anyone remembering to. Predicting which coin will beat the median
 is not the same as making money from that prediction.

@@ -1,0 +1,223 @@
+{
+  "id": "10be6dec1e57",
+  "timestamp": "2026-12-27T16:44:44Z",
+  "command": "xrule",
+  "config_name": "xrule_4h",
+  "config_hash": "2a6ac8f94849",
+  "git_sha": "1d0ead2",
+  "git_dirty": true,
+  "config": {
+    "name": "xrule_4h",
+    "data.symbol": "BTCUSDT",
+    "data.interval": "4h",
+    "data.start": "2021-12",
+    "data.end": "2025-12",
+    "data.cache_dir": "data",
+    "data.source": "binance",
+    "data.funding": true,
+    "data.metrics": false,
+    "label.kind": "triple_barrier",
+    "label.horizon": 42,
+    "label.vol_window": 72,
+    "label.upper": 1.5,
+    "label.lower": 1.5,
+    "label.deadband": 0.5,
+    "split.n_folds": 5,
+    "split.scheme": "expanding",
+    "split.min_train": 2000,
+    "split.train_window": 20000,
+    "split.embargo": 42,
+    "model.kind": "hgb",
+    "model.max_iter": 300,
+    "model.learning_rate": 0.05,
+    "model.max_depth": 4,
+    "model.l2": 1.0,
+    "model.min_samples_leaf": 200,
+    "model.seed": 0,
+    "cost.fee_bps": 5.0,
+    "cost.slippage_bps": 3.0,
+    "cost.impact_coef": 1.0,
+    "cost.capital_usd": 100000.0,
+    "sizing.long_entry": 0.56,
+    "sizing.long_exit": 0.5,
+    "sizing.short_entry": 0.44,
+    "sizing.short_exit": 0.5,
+    "sizing.allow_short": true,
+    "sizing.min_hold": 6,
+    "sizing.max_leverage": 1.0,
+    "sizing.vol_target": 0.0,
+    "margin.enabled": true,
+    "margin.maintenance_rate": 0.025,
+    "strategies": "buy_hold",
+    "out_dir": "reports",
+    "prior_trials": 0
+  },
+  "metrics": {
+    "rule": "carry",
+    "params": {
+      "window_days": 7
+    },
+    "top_k": 10,
+    "rebalance": 42,
+    "n_symbols": 124,
+    "n_delisted": 25,
+    "n_trials_used": 241,
+    "primary": {
+      "total_return": 0.7209953894338248,
+      "sharpe": 0.40720847245441844,
+      "max_dd": -0.6363118654419009,
+      "t_stat": 0.7254160334483089,
+      "n_trades": 493,
+      "deflated_sharpe": -1.1791115344039327,
+      "liquidated": null,
+      "paid_slippage_bps": 8.012432286296667
+    },
+    "equal_weight": {
+      "total_return": -0.27249376768026057,
+      "sharpe": -0.1389768410857928,
+      "max_dd": -0.6910520675297275,
+      "t_stat": -0.2475784165146927,
+      "n_trades": 580,
+      "deflated_sharpe": -1.725296847944144,
+      "liquidated": null,
+      "paid_slippage_bps": 5.534939475618965
+    },
+    "btc_only": {
+      "total_return": 2.435805716914943,
+      "sharpe": 0.7639003268688996,
+      "max_dd": -0.39573419972043067,
+      "t_stat": 1.3608399199727679,
+      "n_trades": 2,
+      "deflated_sharpe": -0.8224196799894515,
+      "liquidated": null,
+      "paid_slippage_bps": 3.6264782489325826
+    },
+    "static_vs_alts": {
+      "total_return": 0.9201128290576717,
+      "sharpe": 0.4281518830130268,
+      "max_dd": -0.49060044186369567,
+      "t_stat": 0.7627253893237707,
+      "n_trades": 625,
+      "deflated_sharpe": -1.1581681238453243,
+      "liquidated": null,
+      "paid_slippage_bps": 4.859558840326504
+    },
+    "doubled_costs": {
+      "total_return": 0.2271941431937088,
+      "sharpe": 0.15328842840136786,
+      "max_dd": -0.6523262023070209,
+      "t_stat": 0.2730736004440391,
+      "n_trades": 493,
+      "deflated_sharpe": -1.4330315784569834,
+      "liquidated": null,
+      "paid_slippage_bps": 16.024864572593334
+    },
+    "without_top_coins": {
+      "total_return": 0.008941942124529367,
+      "sharpe": 0.006942298534812396,
+      "max_dd": -0.6749304348116927,
+      "t_stat": 0.012367263961339442,
+      "n_trades": 493,
+      "deflated_sharpe": -1.5793777083235387,
+      "liquidated": null,
+      "paid_slippage_bps": 8.034319348126752
+    },
+    "top_coins": [
+      "TRBUSDT",
+      "ZECUSDT",
+      "SOLUSDT"
+    ],
+    "sources": {
+      "price_long": 0.08242777341702312,
+      "price_short": 0.28189179571668044,
+      "funding": 0.8966545225307943,
+      "trading_costs": -0.5399787022306728,
+      "liquidation": 0.0
+    },
+    "market": {
+      "beta": -0.08492494709755881,
+      "correlation": -0.0935520612887268
+    },
+    "bootstrap": {
+      "p5": -0.5913540136471616,
+      "p95": 1.4570957736441494,
+      "p_not_positive": 0.246
+    },
+    "breakeven_multiple": 1.96875,
+    "grid_sharpes": [
+      0.07955974682909964,
+      0.5216381752662648,
+      0.4377054314755406,
+      0.3225473366129587,
+      0.40720847245441844,
+      0.9278549955721853,
+      0.35172178896518586,
+      0.4360087378379255,
+      0.4602403421726753
+    ],
+    "phase_sharpes": [
+      0.40720847245441844,
+      0.40209931691170747,
+      0.22863813922136447,
+      0.7686835983000346,
+      1.2497115828418406,
+      1.5310797154315605,
+      0.7373524103695132
+    ],
+    "tie_share": 0.060240963855421686,
+    "conditions": {
+      "primary liquidated": {
+        "value": false,
+        "passed": true
+      },
+      "primary net Sharpe": {
+        "value": 0.40720847245441844,
+        "passed": true
+      },
+      "median Sharpe of the grid": {
+        "value": 0.4360087378379255,
+        "passed": true
+      },
+      "deflated Sharpe": {
+        "value": -1.1791115344039327,
+        "passed": false
+      },
+      "bootstrap Sharpe, 5th percentile": {
+        "value": -0.5913540136471616,
+        "passed": false
+      },
+      "median Sharpe over the phases": {
+        "value": 0.7373524103695132,
+        "passed": true
+      },
+      "phases with Sharpe > 0, of 7": {
+        "value": 7,
+        "passed": true
+      },
+      "Sharpe with slippage doubled": {
+        "value": 0.15328842840136786,
+        "passed": true
+      },
+      "Sharpe without the top 3 coins": {
+        "value": 0.006942298534812396,
+        "passed": true
+      },
+      "years with a gain": {
+        "value": 2,
+        "passed": true
+      },
+      "years with a loss": {
+        "value": 1,
+        "passed": true
+      }
+    }
+  },
+  "verdict": "INCONCLUSIVE",
+  "notes": "rule=carry; failed: deflated Sharpe, bootstrap Sharpe, 5th percentile",
+  "variants": 9,
+  "args": {
+    "rule": "carry",
+    "universe": "2021-12",
+    "top_n": 40
+  }
+}

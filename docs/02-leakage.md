@@ -218,11 +218,11 @@ expect to reach by luck given `n_trials`. Searching 100 variants on pure noise
 yields a best-of-100 Sharpe around 0.6 for free.
 
 **The hard part is counting honestly.** `n_trials` was originally the number of
-strategies in the current run — six — for a project whose ledger now records 232
+strategies in the current run — six — for a project whose ledger now records 250
 parameter combinations. That understated the penalty on every result published
 here. Deflating the best one (`sma_cross` on the derivatives window, Sharpe 1.07)
-against six trials leaves 0.32; against the true count it leaves **-0.54**, which
-is nothing.
+against six trials leaves 0.32; against the 232 recorded when it was measured it
+leaves **-0.54**, which is nothing.
 
 Counting honestly cuts both ways. Summing every recorded run made the correction
 a function of how often commands were *executed* rather than how many hypotheses

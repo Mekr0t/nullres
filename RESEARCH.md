@@ -85,7 +85,7 @@ simulator. Treat them as void, not as pending confirmation.
 
 ## Read this before any table below: the multiple-testing correction
 
-**232 distinct parameter combinations** produced this document, and the run
+**232 distinct parameter combinations** produced sections 1 to 3, and the run
 ledger holds every one of them:
 
 ```
@@ -399,12 +399,68 @@ evidence that a book is safe.
 
 One flat 2.5% maintenance margin for every coin and size; liquidation loses the
 whole account; the check uses last-trade highs and lows, not the mark price; and
-slippage is a fixed number regardless of coin and size. See
+slippage in this section is a fixed number regardless of coin and size (section
+4 charges it by liquidity). See
 [03 — Costs](docs/03-costs.md#what-the-engine-does-not-model).
 
 ---
 
+## 4. Rules without a model — momentum and funding carry
+
+Same 136-symbol universe, top 40 by trailing volume, 10 long and 10 short,
+rebalanced weekly, on the out-of-sample window of section 3 (2022-10-30 to
+2025-12-31). The rules, the battery and the conditions of the verdict were
+committed (`1d0ead2`) **before** either rule was run. Costs include slippage that
+depends on the coin and the order, for a 100,000 USD account: 7.7 and 8.0bps a
+side on average, plus the 5bps fee. 2026 has not been looked at.
+
+| | momentum (30 days, skip 1) | carry (7-day funding) | BTC, held |
+|---|---|---|---|
+| total return | 24.6% | 72.1% | 243.6% |
+| Sharpe | 0.13 | 0.41 | 0.76 |
+| max drawdown | -55.7% | -63.6% | -39.6% |
+| beta to BTC | -0.06 | -0.08 | 1 |
+| median Sharpe of 9 neighbouring settings | 0.29 | 0.44 | |
+| Sharpe over 7 rebalance days, min / median / max | -0.26 / 0.10 / 0.67 | 0.23 / 0.74 / 1.53 | |
+| Sharpe with slippage doubled | -0.03 | 0.15 | |
+| Sharpe without its 3 best coins | -0.24 | 0.01 | |
+| 2023 / 2024 / 2025 | 9.3% / -19.9% / 21.0% | -32.6% / 78.5% / 63.6% | |
+| bootstrap 90% interval of the Sharpe | -0.72 to 1.00 | -0.59 to 1.46 | |
+| deflated Sharpe @ 241 | -1.45 | -1.18 | |
+| **verdict** | **INCONCLUSIVE** | **INCONCLUSIVE** | |
+
+Where the money came from, as a share of starting capital:
+
+| | price, longs | price, shorts | funding | trading costs | total |
+|---|---|---|---|---|---|
+| momentum | 46.9% | -30.7% | 52.9% | -44.5% | 24.6% |
+| carry | 8.2% | 28.2% | 89.7% | -54.0% | 72.1% |
+
+**Momentum is close to dead.** It fails on doubled slippage and without three
+coins, and more than its whole profit is funding it was not designed to collect.
+
+**Carry is the best book so far and still proves nothing.** It is positive on
+every rebalance day and in every neighbouring setting. But without TRB, ZEC and SOL there is nothing left, it lost a third in
+2023, and three years cannot exclude a Sharpe of zero.
+
+**Do not read the 1.53.** The same carry book returns 35% or 707% depending only
+on which day of the week it trades. That spread is the size of the luck in every
+weekly number in this document. Picking the best day afterwards would be fitting it.
+
+One coin explains much of the funding. TRB settled at -94% in September 2023
+alone, so holding it paid the holder: 20.7 points of momentum's funding and 15.9
+of carry's. (One-off diagnostic from the raw settlements, not in the ledger. The
+same script rebuilt both totals bar by bar, independently of the engine, and got
+the same 24.6% and 72.1%.)
+
+---
+
 ## Reproducing
+
+```bash
+python -m nullres xrule --config configs/xrule_4h.toml --rule momentum
+python -m nullres xrule --config configs/xrule_4h.toml --rule carry
+```
 
 Every result above is described entirely by a file in `configs/`. The data
 cache is not committed; `nullres fetch` rebuilds it from Binance's public

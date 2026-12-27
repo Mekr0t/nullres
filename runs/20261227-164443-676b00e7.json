@@ -1,0 +1,224 @@
+{
+  "id": "676b00e7f08a",
+  "timestamp": "2026-12-27T16:44:43Z",
+  "command": "xrule",
+  "config_name": "xrule_4h",
+  "config_hash": "e13d10b39019",
+  "git_sha": "1d0ead2",
+  "git_dirty": true,
+  "config": {
+    "name": "xrule_4h",
+    "data.symbol": "BTCUSDT",
+    "data.interval": "4h",
+    "data.start": "2021-12",
+    "data.end": "2025-12",
+    "data.cache_dir": "data",
+    "data.source": "binance",
+    "data.funding": true,
+    "data.metrics": false,
+    "label.kind": "triple_barrier",
+    "label.horizon": 42,
+    "label.vol_window": 72,
+    "label.upper": 1.5,
+    "label.lower": 1.5,
+    "label.deadband": 0.5,
+    "split.n_folds": 5,
+    "split.scheme": "expanding",
+    "split.min_train": 2000,
+    "split.train_window": 20000,
+    "split.embargo": 42,
+    "model.kind": "hgb",
+    "model.max_iter": 300,
+    "model.learning_rate": 0.05,
+    "model.max_depth": 4,
+    "model.l2": 1.0,
+    "model.min_samples_leaf": 200,
+    "model.seed": 0,
+    "cost.fee_bps": 5.0,
+    "cost.slippage_bps": 3.0,
+    "cost.impact_coef": 1.0,
+    "cost.capital_usd": 100000.0,
+    "sizing.long_entry": 0.56,
+    "sizing.long_exit": 0.5,
+    "sizing.short_entry": 0.44,
+    "sizing.short_exit": 0.5,
+    "sizing.allow_short": true,
+    "sizing.min_hold": 6,
+    "sizing.max_leverage": 1.0,
+    "sizing.vol_target": 0.0,
+    "margin.enabled": true,
+    "margin.maintenance_rate": 0.025,
+    "strategies": "buy_hold",
+    "out_dir": "reports",
+    "prior_trials": 0
+  },
+  "metrics": {
+    "rule": "momentum",
+    "params": {
+      "lookback_days": 30,
+      "skip_days": 1
+    },
+    "top_k": 10,
+    "rebalance": 42,
+    "n_symbols": 124,
+    "n_delisted": 25,
+    "n_trials_used": 241,
+    "primary": {
+      "total_return": 0.24631690756941182,
+      "sharpe": 0.13190942434420122,
+      "max_dd": -0.5566982390391564,
+      "t_stat": 0.23498826241374773,
+      "n_trades": 451,
+      "deflated_sharpe": -1.45441058251415,
+      "liquidated": null,
+      "paid_slippage_bps": 7.725322598745028
+    },
+    "equal_weight": {
+      "total_return": -0.27249376768026057,
+      "sharpe": -0.1389768410857928,
+      "max_dd": -0.6910520675297275,
+      "t_stat": -0.2475784165146927,
+      "n_trades": 580,
+      "deflated_sharpe": -1.725296847944144,
+      "liquidated": null,
+      "paid_slippage_bps": 5.534939475618965
+    },
+    "btc_only": {
+      "total_return": 2.435805716914943,
+      "sharpe": 0.7639003268688996,
+      "max_dd": -0.39573419972043067,
+      "t_stat": 1.3608399199727679,
+      "n_trades": 2,
+      "deflated_sharpe": -0.8224196799894515,
+      "liquidated": null,
+      "paid_slippage_bps": 3.6264782489325826
+    },
+    "static_vs_alts": {
+      "total_return": 0.9201128290576717,
+      "sharpe": 0.4281518830130268,
+      "max_dd": -0.49060044186369567,
+      "t_stat": 0.7627253893237707,
+      "n_trades": 625,
+      "deflated_sharpe": -1.1581681238453243,
+      "liquidated": null,
+      "paid_slippage_bps": 4.859558840326504
+    },
+    "doubled_costs": {
+      "total_return": -0.04450988996849914,
+      "sharpe": -0.02726101086593169,
+      "max_dd": -0.5814738214592888,
+      "t_stat": -0.04856375961668879,
+      "n_trades": 451,
+      "deflated_sharpe": -1.6135810177242829,
+      "liquidated": null,
+      "paid_slippage_bps": 15.450645197490056
+    },
+    "without_top_coins": {
+      "total_return": -0.3244858553713569,
+      "sharpe": -0.2393674799178537,
+      "max_dd": -0.624633313500026,
+      "t_stat": -0.4264179641742694,
+      "n_trades": 461,
+      "deflated_sharpe": -1.825687486776205,
+      "liquidated": null,
+      "paid_slippage_bps": 7.670582116503328
+    },
+    "top_coins": [
+      "TRBUSDT",
+      "GALAUSDT",
+      "DYDXUSDT"
+    ],
+    "sources": {
+      "price_long": 0.4689015942842942,
+      "price_short": -0.3069008402522564,
+      "funding": 0.5290976440805009,
+      "trading_costs": -0.4447814905431269,
+      "liquidation": 0.0
+    },
+    "market": {
+      "beta": -0.055497977790606674,
+      "correlation": -0.04885216042445915
+    },
+    "bootstrap": {
+      "p5": -0.7202270170680547,
+      "p95": 1.0008333875599356,
+      "p_not_positive": 0.404
+    },
+    "breakeven_multiple": 1.5,
+    "grid_sharpes": [
+      0.29490349155522777,
+      0.605538296406531,
+      0.4802728437879631,
+      0.3296816869008377,
+      0.13190942434420122,
+      0.41279743274936137,
+      -0.15057523533893002,
+      -0.20957303978588457,
+      0.016650616632092073
+    ],
+    "phase_sharpes": [
+      0.13190942434420122,
+      0.673507927734692,
+      0.14333472153565985,
+      -0.2573892492042251,
+      0.08801013164756652,
+      0.034171889916826084,
+      0.10201679422067063
+    ],
+    "tie_share": 0.0,
+    "conditions": {
+      "primary liquidated": {
+        "value": false,
+        "passed": true
+      },
+      "primary net Sharpe": {
+        "value": 0.13190942434420122,
+        "passed": true
+      },
+      "median Sharpe of the grid": {
+        "value": 0.29490349155522777,
+        "passed": true
+      },
+      "deflated Sharpe": {
+        "value": -1.45441058251415,
+        "passed": false
+      },
+      "bootstrap Sharpe, 5th percentile": {
+        "value": -0.7202270170680547,
+        "passed": false
+      },
+      "median Sharpe over the phases": {
+        "value": 0.10201679422067063,
+        "passed": true
+      },
+      "phases with Sharpe > 0, of 7": {
+        "value": 6,
+        "passed": true
+      },
+      "Sharpe with slippage doubled": {
+        "value": -0.02726101086593169,
+        "passed": false
+      },
+      "Sharpe without the top 3 coins": {
+        "value": -0.2393674799178537,
+        "passed": false
+      },
+      "years with a gain": {
+        "value": 2,
+        "passed": true
+      },
+      "years with a loss": {
+        "value": 1,
+        "passed": true
+      }
+    }
+  },
+  "verdict": "INCONCLUSIVE",
+  "notes": "rule=momentum; failed: deflated Sharpe, bootstrap Sharpe, 5th percentile, Sharpe with slippage doubled, Sharpe without the top 3 coins",
+  "variants": 9,
+  "args": {
+    "rule": "momentum",
+    "universe": "2021-12",
+    "top_n": 40
+  }
+}
