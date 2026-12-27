@@ -156,7 +156,7 @@ VERDICT: INCONCLUSIVE
   benchmark, so failing it on its own decides nothing.
 ```
 
-The entire five-year advantage was **2022**. It is a drawdown-reduction
+Most of the five-year advantage was **2022**. It is a drawdown-reduction
 mechanism, not an alpha source — one bear market wearing a trend-following
 costume. Six lines of output, one afternoon, instead of six months.
 
@@ -174,55 +174,58 @@ because the evidence could not settle it and the reasoning could.** Full numbers
 in [RESEARCH.md](RESEARCH.md); the argument for each in
 [the graveyard](docs/05-graveyard.md).
 
-That distinction is not pedantry. `donchian` is the one, and its battery now
+> **Corrected 2026-12-27.** An earlier version of this page advertised a
+> cross-sectional book with a Sharpe near 2 that died only to costs. It was an
+> artifact of the simulator: mostly P&L computed from log returns, plus a
+> future-data leak in the panel and other defects. All are fixed and the
+> experiments re-run; see
+> [what the correction changed](RESEARCH.md#what-the-correction-changed).
+
+That distinction above is not pedantry. `donchian` is the one, and its battery
 returns INCONCLUSIVE: five years cannot separate it from buy & hold. It is still
-abandoned, on the grounds that its entire advantage sits in 2022 and its mean
-excess is zero — but that is a judgement, and the tool no longer pretends to
-have proved it.
+abandoned, on the grounds that most of its advantage sits in 2022 and its mean
+excess is zero — but that is a judgement, and the tool does not pretend to have
+proved it.
 
 | approach | how it died |
 |---|---|
-| next-bar direction | 15,527 trades × 12bps |
-| direction, any horizon | AUC 0.50–0.53 |
+| next-bar direction | 15,527 trades × 12bps (the original script) |
+| direction, any horizon | AUC about 0.50, losing money after costs |
 | slower timeframes | break-even *duration* is timeframe-invariant |
-| donchian breakout | one bear market, four bad years |
+| donchian breakout | one bear market; behind holding ever since |
 | volatility targeting | crypto has no leverage effect to exploit |
-| funding / open interest | +0.012 AUC — real, doesn't clear 24bps |
-| cross-sectional (11) | loses to a 3-trade static bet |
-| cross-sectional (136) | **AUC 0.5496, t-stat 3.59 — dies to slippage** |
+| funding / open interest | +0.012 AUC (p = 0.41), doesn't clear 24bps |
+| cross-sectional (11) | every model book loses; holding BTC beats all of them |
+| cross-sectional (136) | **AUC 0.5627, and the k=2 book is liquidated** |
 
-That last row is the one to read. The signal is real and it is *distributed*:
-shuffled labels give 0.5017, delisted names contribute 2.6% of absolute P&L, and
-per-symbol AUC has a median of 0.521 with 67 of 105 symbols above chance — so
-unlike the 11-symbol book, this one is not a static ordering wearing a model. It
-survives five independent checks. It dies anyway — to costs (Sharpe 2.02 at
-3bps, **0.24** at 100bps), and it does not clear the arithmetic nobody enjoys as
-well as it appears to:
+That last row is the one to read. The ranking signal is real and modest: mean
+AUC 0.5627 with 5 of 5 folds above 0.5, 0.5010 on shuffled labels, and a median
+per-symbol AUC of 0.520 with 68 of 109 symbols above chance. The money is not
+there. On the same panel:
 
 ```
-  trials      1      6     25    100    220    500   1000
-  deflated  2.02   1.29   0.90   0.60   0.45   0.30   0.19
+  book              total   sharpe
+  btc_only         243.6%     0.76
+  static_vs_alts    95.4%     0.44
+  longshort_k15      2.1%     0.02
+  longshort_k5     -22.4%    -0.11
+  longshort_k10    -38.1%    -0.30
+  longshort_k2    -100.0%    -0.63   liquidated 2024-11-12
 ```
 
-The ledger holds **232 distinct trials**, and `nullres` reads the count from it,
-so the correction applies itself rather than depending on anyone remembering to.
-(The figures here were deflated at 220, before wide and narrow panels were
-counted separately.)
-Deflating the best result against 220 leaves **0.45** — the largest surviving
-figure this project has produced.
+No cross-sectional long/short book beats buying and holding BTC, and no deflated
+Sharpe anywhere in the project is positive. The ledger holds **232 distinct trials**, and
+`nullres` reads the count from it, so the correction applies itself rather than
+depending on anyone remembering to. Predicting which coin will beat the median
+is not the same as making money from that prediction.
 
-**And it should not be believed.** That 2.02 came from adding open-interest
-features which *lowered* mean AUC from 0.5575 to 0.5496. Discrimination got worse
-while the equity curve got luckier, and at ~190 trades the curve is decided by
-which handful of positions landed. The 37-feature panel is the honest version:
-Sharpe 1.80, deflating to **0.22**. Deflation corrects for how often you looked,
-not for whether what you found was real — which is a limit of the method worth
-knowing before you lean on it.
-
-**Does the framework work?** It told me eight times that I had nothing, then cut
-my own headline number to near-zero — and when I made its verdicts honest about
-their own sample size, it took back one of the eight kills and told me it had
-never had the evidence. That is the product.
+**Does the framework work?** Partly, and the part that failed matters. Its
+checks on the data and the statistics did their job on the strategies. Its own
+simulator was wrong, in the flattering direction, while 299 tests passed: none
+of them checked what a short pays. A review found it, not the tool. A harness
+that exists to disprove results has to be tested as hard as the results are;
+`tests/test_accounting.py` and `tests/test_crosssec_causality.py` are that test
+now.
 
 ---
 

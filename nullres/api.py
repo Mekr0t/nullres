@@ -366,7 +366,7 @@ def ablate(cfg: RunConfig, group: str = "derivatives", record: bool = True,
     """Matched-sample A/B on AUC for one feature group.
 
     Sharpe cannot answer this question. With ~80 trades an equity curve swings
-    from -0.68 to +0.43 on feature sets whose AUC differs by one point.
+    widely on feature sets whose AUC differs by one point.
     """
     from scipy import stats as sps
 

@@ -35,7 +35,8 @@ worth more than a positive one you can't reproduce.
 
 **Status:** dead. **Cost to disprove:** the original `baseline.py`.
 
-Out-of-sample accuracy 54.25% over 47,502 bars — 18.5σ above coin-flip on the
+These are the original script's own figures; it predates this harness and was not
+re-run. Out-of-sample accuracy 54.25% over 47,502 bars — 18.5σ above coin-flip on the
 iid reading, ~3.8σ after deflating for the 24-bar label overlap — and it still
 lost 100%. It changed position 15,527 times in 47,502 bars; at 12bps that is
 18.6 in log cost. The model was never the problem.
@@ -50,12 +51,16 @@ Gaussian model flatters it to 72.4%. Nothing was ever going to close that gap.
 
 **Status:** dead. **Cost:** the whole `ml_direction` and `ml_meta` line of work.
 
-Fold AUCs across every timeframe and label: **0.50–0.53**. On daily the AUCs
+Fold AUCs hover around coin-flip: **0.49–0.53** for `ml_direction` on 1h,
+**0.47–0.56** across both models on 4h. On daily the AUCs
 decay monotonically across folds and end *below* coin-flip (0.548 → 0.541 →
 0.422 → 0.422) — a model fitting a regime that then ended.
 
 Permutation importance on 32 features: only `vol_72` clears 0.01 (0.0244, next
 is 0.0084), and 13 of the 32 score negative.
+
+Every ML row in the price-only tables loses money, on all three timeframes. (With
+derivatives data two are positive; they are dealt with below.)
 
 **Lesson:** 32 technical indicators derived from OHLCV are 32 views of the same
 four numbers. The information is not there to be extracted.
@@ -106,16 +111,16 @@ The case for killing it, once buy & hold is placed beside it:
 ```
   year     excess sharpe
   2021          +0.21
-  2022          +0.56     <- the entire result
+  2022          +0.56     <- most of the result
   2023          -0.50
   2024          -0.21
   2025          -0.27
 ```
 
-The whole five-year advantage is 2022, where it cut a -64.7% year to -26.8%.
-In every trending year it surrendered roughly half the rally. A mechanism that
-pays off in exactly one of five years, and whose five-year mean excess is zero,
-is a drawdown tool — you would hold it for the -41% instead of -77%, not for
+Most of the advantage is 2022, where it cut a -64.7% year to -26.8%; 2021 adds a
+smaller one and the three years since have all given some back. In 2023 and 2024
+it surrendered roughly half the rally. A mechanism that beats holding in two of
+five years, and whose five-year mean excess is zero, is a drawdown tool — you would hold it for the -41% instead of -77%, not for
 return.
 
 **Lesson:** a long-only filter over a bull market is profitable most years by
@@ -134,6 +139,10 @@ periods felt like evidence and was not.
 ## Volatility targeting
 
 **Status:** dead on crypto. The premise was right; the mechanism is absent.
+
+*The price statistics below are one-off analyses that no command regenerates.
+They do not pass through the simulator. The battery figures are from the current
+one.*
 
 The premise held up beautifully — volatility really is an order of magnitude
 more predictable than direction:
@@ -166,10 +175,10 @@ the position sits at the cap on 54% of bars and can never exceed it, so it only
 ever holds *less* than buy & hold — and pays fees to do so.
 
 Battery verdict: **KILLED**, and decisively — this one needs no interpretation.
-It beat buy & hold in **0 of 5 years**, and the mean excess Sharpe is **-0.22
-with p=0.008**. That is evidence, not an unlucky count: the rule is reliably
-worse than the thing you would have done anyway. It is also negative against
-hold on all four other symbols, and negative in absolute terms on three.
+It beat buy & hold in **0 of 5 years**, and the mean excess Sharpe is **-0.19
+with p=0.009**. That is evidence, not an unlucky count: the rule is reliably
+worse than the thing you would have done anyway. It also trails hold on three of
+the four other symbols, and is negative in absolute terms on two.
 
 Worth contrasting with `donchian` above, which the old battery killed on the
 same "0% / 40% of years" style of count. `vol_target` survives the stricter test
@@ -179,12 +188,10 @@ and donchian does not — the two were never the same finding.
 an exploitable one. The regularity has to connect to returns through some
 mechanism, and here it doesn't.
 
-*Unresolved footnote:* uncapped, the same rule showed gross Sharpe 0.65 → 0.81
-as leverage went 1.0 → 2.0, versus buy & hold's 0.68. That is gross, unmasked,
-and un-costed, and part of it is simply carrying 12% more average exposure
-through a bull market. It is not evidence of anything yet, and it would need
-the full battery plus a margin account to become so. Recorded so nobody
-mistakes it for a finding.
+*Withdrawn footnote:* an earlier version recorded a higher gross Sharpe for the
+uncapped, levered rule. It was computed by applying leverage to log returns,
+which is one of the defects in the entry at the end of this file. Nothing is
+known about that variant.
 
 ---
 
@@ -219,7 +226,7 @@ Three observations, in descending order of confidence:
    (`z_168` is next at 0.0283), and four of the top ten are derivatives. That
    is new; nothing OHLCV-derived has ever led that list except `vol_72`.
 2. **Consistency improved more than accuracy.** All five folds clear 0.5 with
-   the data versus four without, at half the variance. Mean AUC rises 0.0118.
+   the data versus four without, at half the standard deviation. Mean AUC rises 0.0118.
 3. **It is not statistically significant** (p = 0.41 on five folds), and the
    sign flips in two of them.
 
@@ -229,11 +236,10 @@ zero against the 0.0312 at the top of the list. The signal, such as it is,
 comes from *positioning* — who is long and how much — not from the price of
 carry. Worth knowing before spending more effort on funding transforms.
 
-**Do not read the Sharpe numbers.** The same ablation moves `ml_direction` from
--0.68 to +0.43, which is not evidence of anything. At ~80 trades the equity
-curve is decided by which handful of positions landed. The AUCs above differ by
-one percentage point and are computed over 6,660 bars; the Sharpes differ by
-1.11 and are computed over 80 trades. Believe the first pair.
+**Do not read the Sharpe numbers.** At ~80 trades the equity curve is decided by
+which handful of positions landed. The AUCs above differ by one percentage point
+and are computed over thousands of bars; a Sharpe difference computed over 80
+trades is not evidence of anything. Believe the AUC.
 
 ### The battery verdict: both strategies KILLED
 
@@ -244,9 +250,9 @@ python -m nullres robust --config configs/btc_4h_deriv.toml \
 
 | test | ml_direction | ml_meta |
 |---|---|---|
-| neighbourhood | **FAIL** — 39% sign flips vs 38% expected | **FAIL** — 48% vs 48% expected |
-| stability | ok — beat hold in 2 of 3 years | **FAIL** — 0 of 3 years |
-| transfer | **FAIL** — beat hold on 2 of 4 | **FAIL** — 2 of 4 |
+| neighbourhood | **FAIL** — 48% sign flips vs 45% expected | **FAIL** — median cell -0.05, 40% positive |
+| stability | ok — beat hold in 2 of 3 years | inconclusive — 0 of 3 years |
+| transfer | inconclusive — beat hold on 1 of 4 | inconclusive — 2 of 4 |
 
 **The single most damning number is not in that table.** It is the spread of
 the transfer results, and the fact that the two strategies disagree about which
@@ -254,15 +260,15 @@ assets work:
 
 ```
                  ETH     BNB     SOL     XRP      (Sharpe vs buy & hold)
-  ml_direction  +0.02   -0.71   +0.81   -1.62
-  ml_meta       -1.13   -0.13   +0.59   +0.52
+  ml_direction  -0.51   -0.99   +0.67   -1.65
+  ml_meta       -1.75   -0.19   +0.50   +0.40
 ```
 
-`ml_direction` loves SOL and is destroyed by XRP. `ml_meta` is destroyed by ETH
-and likes XRP. If positioning data carried a real, tradable signal about crypto
-market structure, two models reading the same features would not disagree about
-which assets it works on. A 2.4-Sharpe spread across four correlated majors is
-a random draw per symbol, not an edge with exceptions.
+`ml_direction` does well on SOL and is liquidated on XRP. `ml_meta` is destroyed
+by ETH and likes XRP. If positioning data carried a real, tradable signal about
+crypto market structure, two models reading the same features would not disagree
+like this about which assets it works on. A spread of more than 2 Sharpe across
+four correlated majors is a random draw per symbol, not an edge with exceptions.
 
 ### Reconciling this with the ablation
 
@@ -288,8 +294,8 @@ single asset's signal to clear costs alone.
 
 ## Cross-sectional long/short
 
-**Status:** dead — and the most instructive death here. The model has real,
-verified ranking skill and still loses to a book with no model and three trades.
+**Status:** dead. The model has a little verified ranking ability, and every book
+built on it loses to holding BTC.
 
 Rank an 11-symbol crypto universe and go long the top-k, short the bottom-k,
 dollar neutral. Universe frozen as of 2021-12 including LUNAUSDT and MATICUSDT,
@@ -299,73 +305,62 @@ both later delisted. USD-M perps (you cannot short spot), funding charged.
 python -m nullres xsec --config configs/xsec_4h.toml
 ```
 
-**The skill is real.** Mean AUC **0.5450**, with folds 3-5 at 0.572 / 0.588 /
-0.554. Three checks, all passed:
+**What there is.** Mean AUC **0.5442**, with folds 3-5 at 0.571 / 0.591 / 0.556.
+Three checks:
 
 | check | result | reading |
 |---|---|---|
-| shuffled labels | AUC 0.4994 | not a leak |
-| survivors only | AUC 0.5490 | not just death-detection |
-| per-symbol AUC | median **0.498**, 5 of 10 below 0.5 | **there is no per-symbol skill** |
+| shuffled labels | AUC 0.4978 | not a leak |
+| survivors only | AUC 0.5517 | not just death-detection |
+| per-symbol AUC | median **0.505**, 5 of 10 above 0.5 | **almost no per-symbol skill** |
 
-That last row is the crack, and it is worse than the original version of this
-entry claimed. Panel AUC is 0.5450 while the median symbol scores 0.498 — the
-model cannot tell a given coin's good bars from its bad ones. Pooled AUC counts
-every (timestamp, symbol) pair together, so knowing only which symbols are
-persistently better already scores above chance. That is what it learned.
+That last row is the crack. Panel AUC is 0.5442 while the median symbol barely
+beats chance — the model can hardly tell a given coin's good bars from its bad
+ones. Pooled AUC counts every (timestamp, symbol) pair together, so knowing only
+which symbols are persistently better already scores above chance. That is
+mostly what it learned.
 
-BTC is permanently the lowest-volatility, highest-open-interest member here, so
-"rank 1 by low vol" and "BTC" are the same column — but the model did not even
-need the proxy. Its 0.585 accuracy on BTC is essentially BTC's base rate: the
-share of bars BTC beat the median at all. Take the base rate away and nothing
-remains.
-
-*This supersedes a reading based on raw per-symbol accuracy (BTC 0.585, SOL
-0.491, "skill is concentrated"). In a beats-the-median panel, accuracy is
-inflated by each symbol's own base rate, so a coin that persistently lagged
-scores high for a model that learned only the lag. AUC is base-rate free. The
-conclusion did not soften — a static ordering is exactly what `static_vs_alts`
-is, and it wins.*
+*This supersedes an early reading based on raw per-symbol accuracy ("skill is
+concentrated in BTC"). In a beats-the-median panel, accuracy is inflated by each
+symbol's own base rate, so a coin that persistently lagged scores high for a
+model that learned only the lag. AUC is base-rate free.*
 
 **And the trivial version wins.** Out-of-sample 2022-10 to 2025-12:
 
 ```
   book                 total   sharpe   max dd  t-stat  trades
-  static_vs_alts      219.6%     0.89   -41.8%    1.57       3
-  btc_only            227.9%     0.81   -34.7%    1.44       2
-  longshort_k3        199.8%     0.81   -67.8%    1.43     165
-  longshort_k4         78.7%     0.51   -58.9%    0.91     163
-  longshort_k2         33.8%     0.17   -80.4%    0.31     164
-  equal_weight         15.0%     0.07   -57.7%    0.12       4
+  btc_only            243.6%     0.76   -39.6%    1.36       2
+  equal_weight         58.2%     0.22   -55.5%    0.39     169
+  longshort_k3        -24.8%    -0.18   -81.4%   -0.32     168
+  longshort_k4        -31.7%    -0.29   -75.5%   -0.52     168
+  longshort_k2        -58.7%    -0.43   -90.7%   -0.76     168
+  static_vs_alts     -100.0%    -0.61  -100.0%   -1.08       2
 ```
 
-Long BTC, short everything else, rebalance never. Three trades. It beats every
-model book on Sharpe, drawdown and turnover simultaneously. The k=2 book's
-per-year record is 2023 **-72.6%**, 2024 **+130.8%**, 2025 **+82.3%** — and a
--80.4% drawdown on a book labelled "market neutral".
+Buy BTC and do nothing. It beats every model book on return, Sharpe, drawdown
+and turnover simultaneously. The k=2 book's per-year record is 2023 **-84.3%**,
+2024 **+44.5%**, 2025 **+35.7%** — and a -90.7% drawdown on a book labelled
+"market neutral".
 
-**Read the spread across k before reading any row of it.** Those three model
-books are one signal at three widths — same bars, same folds, same
-predictions — and they span Sharpe 0.17 to 0.81. The only difference is how
-many names each side holds. When the measurement error of a result is wider
-than the margin it needs to win by, the result is not a result.
+`static_vs_alts` (long BTC, short everything else) was liquidated on 2024-12-01,
+and that is not a point for the model. It is rebalanced only when the set of
+tradable alts changes, so here its short leg drifted for months. On a 42-bar
+schedule it would have made +14.0%, Sharpe 0.10 (a one-off diagnostic, not
+recorded). The benchmark's construction is a weakness; the model books lose on
+their own account.
 
-**Lesson:** a model can have genuine, verifiable skill and still be worthless.
-0.545 AUC is real; ~165 trades at 8bps and a two-name book turn it into
-underperformance. Always construct the dumbest strategy that could explain your
-result and check you beat it. Here the dumbest version was better.
-
-And note what `static_vs_alts` is *not*: at t = 1.57 it is not significant
-either, and BTC is its long leg only because we know how 2022-2025 ended. It is
-a floor a model must clear, not a strategy.
+**Lesson:** a model can have genuine, measurable ranking ability and still be
+worthless. ~0.54 AUC, ~168 trades and a narrow book turn into losses. Always
+construct the dumbest strategy that could explain your result and check you beat
+it. Here the dumbest thing available was better.
 
 ### Two measurement bugs this exposed
 
 1. **Benchmarks were not restricted to the model's out-of-sample window.**
    `equal_weight` ran from 2021-12 while the book only traded from 2022-10, so
-   it absorbed the entire bear market and reported **-83.4%**. Correctly masked
-   it is **+15.0%**. The strategy looked good for reasons that had nothing to
-   do with the strategy.
+   it absorbed the entire bear market and reported -83.4% where the masked
+   figure at the time was +15.0% (both historical). The strategy looked good for
+   reasons that had nothing to do with the strategy.
 2. **Delisting silently broke dollar-neutrality.** Zeroing a dead short leg
    leaves the remainder net long — for up to a full rebalance period, at exactly
    the moment the market is disorderly. A "market-neutral" book quietly becoming
@@ -373,140 +368,144 @@ a floor a model must clear, not a strategy.
    says so. `_neutralise` now rescales each side, or goes flat if a side dies.
 
 *Footnote on survivorship:* the machinery is correct but barely bound here.
-LUNAUSDT delisted 2022-05-13, before the first test fold opened, so it never
-entered the out-of-sample result at all. MATICUSDT (delisted 2024-09-11) did.
-A universe fixed in 2021-12 still cannot capture assets that were never listed
-on Binance perps, so this is *less* survivorship-biased, not unbiased.
+LUNAUSDT stopped trading on 2022-05-12, before the first test fold opened, so it
+never entered the out-of-sample result at all. MATICUSDT (last traded 2024-09-04)
+did. A universe fixed in 2021-12 still cannot capture assets that were never
+listed on Binance perps, so this is *less* survivorship-biased, not unbiased.
 
 ## Wide cross-sectional (136 symbols)
 
-**Status:** dead as a tradable strategy. It contains the strongest verified
-signal in this project, and it still does not survive realistic costs.
+**Status:** dead. It has the most broadly spread ranking signal in this project,
+no book built on it beats holding BTC, and the narrowest one is liquidated.
 
 The narrow version above forced a two-name book, so the obvious next move was
 width. Universe enumerated mechanically from the archive — every USDT perp
-trading in 2021-12 (**136** symbols, including 9 that later delisted), screened
-to the top 40 by *trailing* dollar volume.
+trading in 2021-12 (**136** symbols), screened to the top 40 by *trailing*
+dollar volume. 124 ever qualify, and 25 of those stopped trading during the
+sample.
 
 ```bash
-# 46 features: the headline result
+# 46 features: NOT re-run on the corrected simulator
 python -m nullres xsec --config configs/xsec_4h.toml --universe 2021-12 --top-n 40 \
     --verify
 
-# 37-feature variant: open-interest features switched off
+# 37 features, open-interest features switched off: the figures below
 python -m nullres xsec --config configs/xsec_4h.toml --universe 2021-12 --top-n 40 \
     --set data.metrics=false --verify
 ```
 
-**The original width comparison was confounded, and I nearly published it.**
-The narrow panel carries 46 features; the wide one then carried 37, because
-fetching open-interest metrics for 136 symbols is a multi-hour download and that
-run set `--set data.metrics=false`. So "AUC rose 0.5450 -> 0.5575 because the universe
-got wider" was crediting width with a change that also stripped out nine
-features — including `ls_accounts`, which the derivatives section above calls
-the single most important feature in the model. The derivatives ablation was
-careful to match samples exactly; this comparison was not.
+The 46-feature run needs open-interest metrics this machine does not have cached,
+so only the 37-feature results exist. Whether those features help or hurt on the
+wide panel is pending.
 
-Matched at 37 features on both sides, the narrow panel scores **0.5459**. So
-width is worth **+0.0116**, not the +0.0125 the unmatched comparison suggests.
-The conclusion survives, slightly smaller. The lesson is that a confound can sit
-inside a result for months when the result agrees with what you expected.
+**The original width comparison was confounded, and I nearly published it.** The
+narrow panel carried 46 features and the wide one 37, so a rise in AUC "because
+the universe got wider" also stripped out nine features — including
+`ls_accounts`, which the derivatives section above calls the single most
+important feature in the model. The derivatives ablation was careful to match
+samples exactly; this comparison was not. Matched at 37 features, mean AUC is
+0.5490 narrow and **0.5627** wide: width is worth +0.0137, where the unmatched
+pair would suggest +0.0185. The lesson is that a confound can sit inside a result
+for months when the result agrees with what you expected.
 
-**Width worked, on the matched comparison.** AUC rose 0.5459 -> **0.5575**, all
-five folds above 0.5 and *rising* over time (0.552 -> 0.581). Max drawdown at
-k=15 is -43.8% against the narrow book's -67.9%. Diversification did its job.
-
-**And the signal is real.** Every check passed:
+**The signal is real.**
 
 | check | result |
 |---|---|
-| shuffled labels | AUC 0.5017 — not a leak |
-| survivors only | AUC 0.5504 — not death-detection |
-| delisted contribution | 2.6% of absolute P&L — not a bet on dying coins |
-| contributor spread | BAKE, BNB, DYDX, RUNE long; BLZ, XLM, ATOM, OCEAN short |
-| per-symbol AUC | median **0.521**, 67 of 105 above 0.5 — **skill is distributed** |
+| shuffled labels | AUC 0.5010 — not a leak |
+| survivors only | AUC 0.5687 — not death-detection |
+| delisted contribution | 18.9% of absolute P&L, from 25 symbols |
+| contributor spread | BAKE, BNB, TRX, STORJ up; OCEAN, DOGE, TRB, REEF down |
+| per-symbol AUC | median **0.520**, 68 of 109 above 0.5 |
 
-Those figures are the 46-feature run, matching RESEARCH §3.2. An earlier
-version of this table quoted the 37-feature variant (0.5015 / 0.5612 / 3.7% /
-median 0.519 / 68 of 105) without saying so, which made it look like the same
-run reported twice with drift.
-
-**That last row is what the narrow book never had.** Its per-symbol median was
-0.498; this one is 0.521 with two thirds of the universe above chance. The
-11-symbol result was a static ordering wearing a model. This one genuinely knows
-something about individual coins, across most of them.
-
-So the kill below is the cleanest in this file. Everything else here died of a
-signal that was not there, or was there and was really something else. This one
-is real, distributed, verified from five directions — and still loses to its own
-slippage.
-
-At the configured 8bps and 46 features the k=2 book returns **378x, Sharpe 2.02,
-t-stat 3.59** — the largest numbers this project has produced, and the ones to
-trust least. Adding the nine open-interest features raised that Sharpe from 1.80
-while *lowering* mean AUC from 0.5575 to 0.5496. Discrimination fell and the
-equity curve got luckier, which is the situation the derivatives entry above
-already ruled on: at these trade counts, believe the AUC.
-
-The 37-feature panel is the honest version of this result. Its k=2 Sharpe of 1.80
-deflates to 0.22 against the ledger's 220 trials; the 2.02 deflates to 0.45, and
-that gap is what deflating noise looks like. Deflation corrects for how often you
-looked, not for whether the thing you looked at was real.
-
-### Why it is still dead
-
-**Costs.** The book makes its money shorting thin alts, and 8bps all-in is
-fiction for them:
+**The money is not.**
 
 ```
-  slippage   k=2    k=5   static
-     3bps   2.02   1.40    1.60
-    25bps   1.62   0.85    1.54
-    50bps   1.15   0.22    1.49
-   100bps   0.24  -0.97    1.37      <- Sharpe
+  book              total   sharpe   max dd  t-stat
+  btc_only         243.6%     0.76   -39.6%    1.36
+  static_vs_alts    95.4%     0.44   -49.0%    0.78
+  longshort_k15      2.1%     0.02   -56.4%    0.03
+  longshort_k5     -22.4%    -0.11   -84.2%   -0.19
+  longshort_k10    -38.1%    -0.30   -79.8%   -0.53
+  longshort_k2    -100.0%    -0.63  -100.0%   -1.12   liquidated 2024-11-12
 ```
 
-The model's column collapses. `static_vs_alts` barely moves, because it spreads
-turnover across 40 small adjustments while the ML book flips whole ±0.5 weights
-in and out of illiquid names.
+### Why it is dead
 
-**So the durable part needs no model** — it is long BTC, short a broad alt
-basket. And that is hindsight: BTC is the long leg because we know alts fell
-~90% against it over 2022-2025. In December 2021, after alt season, the
-consensus was the opposite trade. This is
-[02 — Leakage](02-leakage.md#7-hindsight-in-the-research-process-itself) wearing
-a cross-sectional costume.
+**Correct accounting.** The same positions that score +11,364% on k=2 under the
+old formula (weight x log return) make +13.6% under simple returns, before any
+margin rule (a one-off diagnostic). There was no edge of the advertised size to
+begin with.
 
-**And a k=2 book can end up 100% short a single name.** `_neutralise` keeps the
-book dollar-neutral when a symbol delists by rescaling the surviving side, so
-when one of two shorts dies the other doubles from -0.5 to -1.0. Gross exposure
-never changes, which is why nothing flagged it for months — but the move that
-ruins the book halves, from +200% to +100%. It ran that way on 1.3% of bars held,
-longest stretch 14 bars. Nine symbols delist in this universe, so it is not
-hypothetical. The behaviour stays: dollar-neutrality is what the book IS, and
-halving the long side instead would be a different strategy. What changed is that
-`nullres xsec --verify` now says so.
+**Concentration.** k=2 was short DOGE at -1.00 against BNB and XRP at 0.5 each:
+its other short had left the tradable set and `_neutralise` put the whole short
+side into one name. DOGE roughly doubled within the rebalance period, gross
+exposure went from 2x to 15.6x, and the account was gone on 2024-11-12. An
+earlier version of this entry described exactly this configuration and filed it
+under "tail risk is untested": the tail census looked for single-bar moves, and
+this was a drift over many bars.
 
-**Tail risk is untested, not absent.** A liquidation check found no bar worse
-than -11.3% and no case of being short a name that then exploded. That is not
-reassurance: >+65% four-hour moves occur 4 times in the 350,692 symbol-bars this
-book could observe, and it held 13,818 short-name-bars, so the expected number
-of hits is **0.16**. Observing zero is what chance predicts. One UNFI-type event
-(+274% in 4h) against the -1.00 weight a k=2 book reaches when a short leg
-delists is -274% of capital, and the engine models no margin at all. (It does
-now; this entry was measured before that. See
-[03 — Costs](03-costs.md#what-a-position-earns).)
+**Costs.** They no longer decide anything on their own, because there is little
+left to lose at the configured 8bps all-in, but they make every book worse:
 
-**Lesson:** the strongest signal in the project, verified clean from five
-directions, and it still loses to arithmetic. Cost sensitivity is not a
-footnote to a backtest — for anything trading thin instruments it *is* the
-result, which is why `nullres xsec` now prints the sweep by default.
+```
+  slippage   k=2     k=5    k=10    k=15   static
+     3bps  -0.63   -0.11   -0.30    0.02     0.44
+    25bps  -0.66   -0.59   -0.89   -0.66     0.30
+    50bps  -0.70   -1.13   -1.55   -1.42     0.15
+   100bps  -0.77   -2.16   -2.80   -2.83    -0.16      <- Sharpe
+```
+
+**And the benchmark it might hide behind is hindsight.** `static_vs_alts` is long
+BTC because we know how 2022-2025 ended
+([02 — Leakage](02-leakage.md#7-hindsight-in-the-research-process-itself)).
+
+**Lesson:** ranking skill and a profitable book are different claims, and only
+the first one survived. Check the second with an engine that counts money the
+way an exchange does.
 
 *Two suspicions I raised during this investigation were wrong and are recorded
 so nobody re-chases them: the extreme bars are genuine market events (LUNA's
 +346% is the real death-spiral bounce), not gap artifacts; and interior archive
 gaps do NOT produce spanning returns, because reindexing before differencing
 already yields NaN across holes.*
+
+## The simulator that manufactured the headline
+
+**Status:** fixed 2026-12-27. The most expensive entry in this file, because it
+was not a strategy. It was the instrument.
+
+**What it was.** Five defects. The panel dropped candidates using future data. P&L
+was weight x log return, which over-credits shorts and high-volatility legs, and
+weights stayed constant between trades, a free rebalance on every bar. There was
+no margin or liquidation. Funding was smeared across bars. Coins that had stopped
+trading were still held. Two smaller ones rode along: drawdown ignored the
+starting equity, and the trial ledger counted 220 where there were 232.
+
+**What it produced.** A wide-panel book at Sharpe 1.80 (2.02 with open-interest
+features), described here as real, distributed, verified from five directions
+and dying only to slippage. Re-run: liquidated. The verification was real and
+beside the point — shuffled labels, survivors-only and per-symbol AUC test the
+*signal*, and the signal passed. None of them tests the arithmetic that turns it
+into money.
+
+**How it hid.** 299 tests passed and nothing in them checked what a short pays.
+The log-return formula is exactly right for a single 1x long, which is what the
+buy & hold row is, so the one number anyone could check against the outside
+world matched. The error ran in the flattering direction, and a flattering
+number gets less scrutiny. A review of the code found it.
+
+**What catches it now.** `tests/test_accounting.py` checks the engine against
+ledgers worked out by hand and a bar-by-bar loop that shares no code with it,
+shorts and liquidations included. `tests/test_crosssec_causality.py` rewrites
+everything after a cutoff and requires the past to be bit-identical.
+
+**What is left simplified:** one flat 2.5% maintenance margin, total loss on
+liquidation, last-trade highs and lows rather than the mark price, and slippage
+fixed regardless of coin and size.
+
+**Lesson:** test the simulator's payoffs with hand-worked numbers, including the
+side of the trade you find awkward, before believing anything it says.
 
 ## Still open
 
@@ -515,14 +514,14 @@ already yields NaN across holes.*
   coin flip.
 - **Order-book imbalance and on-chain flows.** The remaining sources of
   genuinely new information, now that funding and open interest are in.
-- **Lower-cost execution.** The clear front-runner, and the only lever never
-  pulled. Eight approaches have now died on turnover, and the wide
-  cross-sectional sweep put a number on it: the same book is Sharpe **1.72 at
-  3bps and -0.57 at 100bps**. Nothing else tried here — features, labels,
-  models, timeframes, universes — moved a result by remotely that much. Maker-
-  only execution, or a venue where these names are not 50bps wide, is the one
-  change that could revive a dead result rather than produce a new one.
+- **Turning ranking skill into a book.** AUC 0.5627 across 136 symbols survived
+  the correction. No construction tried so far makes money from it.
+- **The 46-feature wide panel.** Not re-run; needs about 6 hours of metrics
+  downloads.
 
-*(Removed: "a wider cross-section" — done, and it died. See the 136-symbol
-entry above. It confirmed the diversification hypothesis, raising AUC to 0.5575
-and cutting drawdown to -43.8% at k=15, and still lost to slippage.)*
+*(Removed: "lower-cost execution" as the front-runner. That rested on the old
+results. At 3bps slippage the wide books now score between -0.63 and 0.02, so
+cheaper execution alone would not revive them.)*
+
+*(Removed: "a wider cross-section" — done, and it died. Width raised mean AUC at
+37 features from 0.5490 to 0.5627 and did not produce a book that beats BTC.)*

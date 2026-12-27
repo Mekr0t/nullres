@@ -134,11 +134,10 @@ Two supporting pieces make it possible:
 
 The repo's own universe is built this way. The archive lists **138** USDT perps
 trading in 2021-12; two of them (`BTCDOMUSDT`, `DEFIUSDT`) are index products
-rather than assets and are excluded, leaving **136**. Of those, **16** have
-archives that stop before the sample ends — they were delisted, and they stay in
-the universe. Fewer than that reach the traded book, because the top-40
-liquidity screen is applied afterwards; `nullres xsec` prints which ones and the
-date each stopped trading.
+rather than assets and are excluded, leaving **136**. The delisted ones stay in the
+universe: of the 124 symbols that ever pass the top-40 liquidity screen, **25**
+stopped trading before the sample ended. `nullres xsec` prints which ones and the
+date each last traded.
 
 **What it still cannot see** is whether you picked the *winners among the
 survivors*. That is hindsight, entry 7 below, and no check will ever catch it.
@@ -161,8 +160,8 @@ common = ranked.index.intersection(y.index)            # ...and drops the row at
 
 A coin that was in the top 40 on Monday and out of it a week later lost its
 label, and with it its place among Monday's candidates. Coins about to delist
-vanished the same way. On the real panel that removed **15,564 of 276,360**
-candidate rows (5.63%). Two smaller versions sat beside it: the books decided
+vanished the same way. Measured on the panel as it was then, that removed
+**15,564 of 276,360** candidate rows (5.63%). Two smaller versions sat beside it: the books decided
 what could be held at `t` by asking whether the *next* return existed, and any
 symbol with fewer than 500 bars in total was discarded for dying young.
 
@@ -182,8 +181,9 @@ cutoff — prices, volumes, delistings, who is in the top N — and asserts that
 features, candidates, predictions and books up to the cutoff are bit-identical.
 It looks for no particular bug, which is why it would have caught this one.
 
-**Cross-sectional numbers published before this fix were measured with the leak
-in place**, and have to be re-run before they are quoted as evidence.
+**Cross-sectional numbers published before 2026-12-27 were measured with the
+leak in place.** They have been re-run, except the 46-feature wide panel, which
+is withdrawn; see [RESEARCH](../RESEARCH.md#what-the-correction-changed).
 
 ## 6. Choosing hyperparameters on the test set
 
@@ -219,10 +219,10 @@ yields a best-of-100 Sharpe around 0.6 for free.
 
 **The hard part is counting honestly.** `n_trials` was originally the number of
 strategies in the current run — six — for a project whose ledger now records 232
-parameter combinations (220 when the figures below were computed). That understated the penalty on every result published
-here. Deflating the best one (Sharpe 1.80) against six trials leaves 1.07;
-against the true count it leaves **0.22**, which is positive and far too
-small to trade.
+parameter combinations. That understated the penalty on every result published
+here. Deflating the best one (`sma_cross` on the derivatives window, Sharpe 1.07)
+against six trials leaves 0.32; against the true count it leaves **-0.54**, which
+is nothing.
 
 Counting honestly cuts both ways. Summing every recorded run made the correction
 a function of how often commands were *executed* rather than how many hypotheses

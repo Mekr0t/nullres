@@ -57,7 +57,7 @@ captures **nothing**.
 Costs are not a haircut you subtract at the end. They compound, and they scale
 with how often you change your mind.
 
-The baseline's honest run had a genuine 54.25% accuracy over 47,502 bars —
+The original script's honest run (it predates this harness) had a genuine 54.25% accuracy over 47,502 bars —
 **18.5σ above coin-flip** if you treat the bars as independent, and still
 comfortably significant if you don't. (They are not independent: overlapping
 labels mean the effective sample is a fraction of the bar count. Even deflating
@@ -92,7 +92,7 @@ some other strategy clears **Sharpe 0.5** — comfortably above what riding a
 random drift can produce, comfortably below a real edge. A representative run:
 
 ```
-buy_hold  +0.23    donchian  +0.19    ml_direction  +0.30    PASS
+buy_hold  +0.23    donchian  +0.19    ml_direction  +0.17    PASS
 ```
 
 If a strategy does clear 0.5 here, there is a bug in the engine, the split, or

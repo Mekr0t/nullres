@@ -42,7 +42,7 @@ def test_an_exact_slug_selects_only_that_step():
 
     That pair is the whole reason this rule exists: one is a 26-minute run
     needing open-interest archives, the other is the 25-minute run behind the
-    project's "honest version" figure, and the syntax could not tell them apart.
+    documents' wide-panel figures, and the syntax could not tell them apart.
     """
     assert _matches("xsec-wide", "xsec-wide")
     assert not _matches("xsec-wide", "xsec-wide-37")
@@ -116,7 +116,7 @@ def test_filter_arithmetic(argv, expected, capsys):
 
 @pytest.mark.parametrize("document", ["RESEARCH.md", "docs/05-graveyard.md"])
 def test_the_documented_wide_panel_commands_match_the_steps(document):
-    """The headline result has 46 features, so its command must not drop nine.
+    """The 46-feature result's command must not drop nine features.
 
     Both documents once showed only the `data.metrics=false` form, which
     switches the open-interest features off and reproduces something else.
@@ -138,12 +138,12 @@ def test_every_documented_command_has_a_step():
 
     Each of these was, at some point, a number in a document that no command
     regenerated — `features-deriv` for the `ls_accounts` claim, `xsec-wide-37`
-    for the "honest version" Sharpe of 1.80. Losing a step here means a claim
+    for the 37-feature wide panel. Losing a step here means a claim
     silently goes back to being unverifiable.
     """
     required = {
         "features-deriv",   # RESEARCH §2: ls_accounts is the top feature
-        "xsec-wide-37",     # RESEARCH §3.2 / graveyard: the honest version
+        "xsec-wide-37",     # RESEARCH §3.2 / graveyard: the wide panel
         "xsec-narrow-37",   # the width control, matched at 37 features
         "ablate-deriv",     # RESEARCH §2: the matched-sample ablation
         "null-run",         # the calibration control

@@ -82,7 +82,7 @@ are not a unit of time, and the whole point of the next section is that duration
 is what stays fixed across timeframes while the bar count does not.
 
 **The measured out-of-sample accuracy of the gradient-boosted model on this
-data is 50.2%–52.2%, AUC 0.50–0.53.** Read that against the table. A 51% model
+data is 49.7%–52.2%, AUC 0.49–0.53.** Read that against the table. A 51% model
 needs to hold for three weeks. The original baseline held for one bar.
 
 This is why the baseline lost 100%, and why no amount of feature engineering
@@ -138,9 +138,10 @@ them will send you chasing a saving that does not exist.
 ### 1. Hold longer (in wall-clock time, not bars)
 
 Turnover is the dominant term, and `sizing.min_hold` is a hard cap:
-`n_bars / min_hold` state changes, maximum. Going from `min_hold=12` to `336`
-on the 1h config took cost drag from 97.5% to 17.7% and total return from
--97.7% to -15.2%. Nothing about the model changed.
+`n_bars / min_hold` state changes, maximum. In the 1h results,
+`mean_reversion` trades 1,330 times and pays a 79.8% cost drag; `ml_direction`,
+held to `min_hold=336`, trades 132 times and pays 18.1% (and still loses money —
+turnover was not its only problem).
 
 ### 2. Match the label horizon to the holding period
 

@@ -10,7 +10,8 @@ out_dir = "reports"
 
 # Parameter combinations explored before the run ledger existed. Set to ZERO on
 # 2026-07-31: `scripts/reproduce_all.py` re-ran every one of those experiments,
-# so the ledger now holds 220 distinct trials covering the same ground the old
+# and the ledger then held 220 distinct trials (232 now that run arguments are
+# part of the fingerprint) covering the same ground the old
 # estimate of 214 described -- the two 25-cell sweeps match it at exactly 50,
 # and the batteries over-cover it (130 against ~80, six batteries not four).
 # Keeping 214 on top of that counted the same work twice, which made every

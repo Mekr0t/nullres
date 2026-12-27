@@ -155,9 +155,9 @@ Three attempts to falsify, all of which a real effect should survive:
   must be positive (the typical parameter choice must not lose money) and that
   the best cell must not tower over its own neighbours.
 
-  This is what killed the derivatives ML strategies. `ml_direction` scored 75%
-  of cells positive with a median Sharpe of 0.33 — and flipped sign across 39%
-  of adjacent cell pairs against a 37.5% random baseline. Indistinguishable
+  This is what killed the derivatives ML strategies. `ml_direction` scored 65%
+  of cells positive with a median Sharpe of 0.16 — and flipped sign across 48%
+  of adjacent cell pairs against a 45% random baseline. Indistinguishable
   from chance.
 - **Sub-period stability** — profitable *relative to buy & hold* in most years,
   or carried by one? Note the benchmark clause. A long-only filter over a bull
@@ -190,7 +190,7 @@ Each note prints its own false-kill rate so you can weigh it.
 
 Counting also discards magnitude, which matters more than the threshold does. On
 the 4h config `donchian` and `mean_reversion` both beat hold in 40% of years and
-used to score identically; their mean excess Sharpes are **−0.04** and **−1.13**.
+used to score identically; their mean excess Sharpes are **−0.04** and **−1.32**.
 One is indistinguishable from holding, the other is far worse. Both numbers are
 now reported.
 

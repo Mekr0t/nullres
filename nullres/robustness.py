@@ -393,12 +393,12 @@ def excess_magnitude(values) -> tuple[float, float]:
 
     The count gates throw away magnitude, and that loses real information: on
     the 4h config `donchian` and `mean_reversion` both beat hold in 40% of years
-    and score identically, while their mean excess Sharpes are -0.04 and -1.13.
+    and score identically, while their mean excess Sharpes are -0.04 and -1.32.
     One is indistinguishable from holding; the other is far worse. A test on the
     magnitude separates them; counting signs cannot.
 
     It is not a replacement for the count, because it is less decisive on noisy
-    series — `mean_reversion`'s -1.13 carries p=0.31 across five volatile years.
+    series — `mean_reversion`'s -1.32 carries p=0.26 across five volatile years.
     Neither statistic dominates, so both are reported.
     """
     clean = np.asarray(values, dtype=float)

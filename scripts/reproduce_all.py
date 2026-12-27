@@ -121,13 +121,11 @@ STEPS: list[tuple[str, str, list[str], int]] = [
     ("xsec-wide", "RESEARCH §3.2, 136 symbols — needs precached metrics",
      ["xsec", "-c", "configs/xsec_4h.toml", "--universe", "2021-12",
       "--top-n", "40", "--verify"], 26),
-    # The 37-feature wide panel. Every document calls this "the honest version"
-    # of the headline result — its Sharpe of 1.80 deflates to 0.23 where the
-    # 46-feature 2.02 deflates to 0.45 — and nothing regenerated it, which made
-    # the most carefully argued number in the project the least reproducible.
-    # Unlike `xsec-wide` it needs no open-interest metrics, so it runs anywhere
-    # the klines and funding archives are cached.
-    ("xsec-wide-37", "RESEARCH §3.2, the honest version at 37 features",
+    # The 37-feature wide panel. It is the source of every wide-panel figure in
+    # the documents: the 46-feature run has not been repeated on the corrected
+    # simulator. Unlike `xsec-wide` it needs no open-interest metrics, so it
+    # runs anywhere the klines and funding archives are cached.
+    ("xsec-wide-37", "RESEARCH §3.2, 136 symbols at 37 features",
      ["xsec", "-c", "configs/xsec_4h.toml", "--universe", "2021-12",
       "--top-n", "40", "--set", "data.metrics=false", "--verify"], 25),
 
