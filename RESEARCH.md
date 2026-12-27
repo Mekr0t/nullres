@@ -405,7 +405,9 @@ slippage in this section is a fixed number regardless of coin and size (section
 
 ---
 
-## 4. Rules without a model — momentum and funding carry
+## 4. Rules without a model
+
+### Momentum and funding carry
 
 Same 136-symbol universe, top 40 by trailing volume, 10 long and 10 short,
 rebalanced weekly, on the out-of-sample window of section 3 (2022-10-30 to
@@ -453,6 +455,33 @@ of carry's. (One-off diagnostic from the raw settlements, not in the ledger. The
 same script rebuilt both totals bar by bar, independently of the engine, and got
 the same 24.6% and 72.1%.)
 
+### Relative strength and reversal
+
+Same book, battery and window. These two definitions were committed (`2dc8c9a`)
+before their own results but **after** momentum and carry had been run, so they
+were chosen less blindly.
+
+| | relative strength (30 days, BTC beta removed) | reversal (3 days) |
+|---|---|---|
+| total return | 28.5% | -84.6% |
+| Sharpe | 0.16 | -1.29 |
+| max drawdown | -58.3% | -93.2% |
+| median Sharpe of 9 neighbouring settings | 0.09 | -1.19 |
+| Sharpe over 7 rebalance days, min / median / max | -0.32 / 0.16 / 0.55 | -2.22 / -1.47 / -0.92 |
+| Sharpe with slippage doubled | -0.00 | -1.61 |
+| Sharpe without its 3 best coins | -0.36 | -1.49 |
+| 2023 / 2024 / 2025 | 46.3% / -23.9% / 1.1% | 12.2% / -63.1% / -58.6% |
+| bootstrap 90% interval of the Sharpe | -0.72 to 1.06 | -2.17 to -0.32 |
+| deflated Sharpe @ 259 | -1.44 | -2.89 |
+| **verdict** | **INCONCLUSIVE** | **KILLED** |
+
+**Relative strength is momentum again.** It fails the same four conditions, and
+taking BTC out of the signal changed nothing that matters.
+
+**Reversal is dead without reservations.** It loses on every rebalance day and in
+every neighbouring setting, one of which is liquidated, and its break-even is at
+zero times the costs: it would lose even if trading were free.
+
 ---
 
 ## Reproducing
@@ -460,6 +489,8 @@ the same 24.6% and 72.1%.)
 ```bash
 python -m nullres xrule --config configs/xrule_4h.toml --rule momentum
 python -m nullres xrule --config configs/xrule_4h.toml --rule carry
+python -m nullres xrule --config configs/xrule_4h.toml --rule relative_strength
+python -m nullres xrule --config configs/xrule_4h.toml --rule reversal
 ```
 
 Every result above is described entirely by a file in `configs/`. The data

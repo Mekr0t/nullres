@@ -507,6 +507,20 @@ fixed regardless of coin and size.
 **Lesson:** test the simulator's payoffs with hand-worked numbers, including the
 side of the trade you find awkward, before believing anything it says.
 
+## Short-term reversal across coins — KILLED 2026-12-27
+
+Buy the coins that fell most over three days, short the ones that rose most,
+weekly, 10 a side. Sharpe -1.29, -84.6%, negative on all 7 rebalance days and in
+all 9 neighbouring settings. As a share of starting capital the two price legs
+nearly cancel (+16.8% long, -11.7% short): there is no bounce to collect. What is
+left is the bill, -34.0% of funding and -55.7% of trading costs. Cheaper
+execution would not save it, since its Sharpe is not positive even at zero
+trading costs.
+
+Reproduce: `python -m nullres xrule --config configs/xrule_4h.toml --rule reversal`
+
+---
+
 ## Still open
 
 - **A better primary rule for `ml_meta`.** The meta-labeller currently filters a
@@ -516,8 +530,9 @@ side of the trade you find awkward, before believing anything it says.
   genuinely new information, now that funding and open interest are in.
 - **Funding carry without a model.** INCONCLUSIVE, not dead: positive on all 7
   rebalance days and in all 9 neighbouring settings, but Sharpe 0.41 is within
-  luck and three coins carry it. Momentum got the same verdict on much worse
-  evidence. See [the numbers](../RESEARCH.md#4-rules-without-a-model-momentum-and-funding-carry).
+  luck and three coins carry it. Momentum and relative strength got the same
+  verdict on much worse evidence. See
+  [the numbers](../RESEARCH.md#4-rules-without-a-model).
 - **Turning ranking skill into a book.** AUC 0.5627 across 136 symbols survived
   the correction. No construction tried so far makes money from it.
 - **The 46-feature wide panel.** Not re-run; needs about 6 hours of metrics
