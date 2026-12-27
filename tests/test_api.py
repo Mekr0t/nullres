@@ -252,3 +252,73 @@ def test_audit_result_that_passes_says_what_that_does_not_mean(cfg):
     result = results.AuditResult(cfg=cfg, checks=[Check("a", True, "ok")])
     assert result.passed and result.exit_code == 0
     assert "not lying to you" in report.audit_body(result)
+
+
+# ---------------------------------------------------------------------------
+# Arguments reach the run fingerprint
+# ---------------------------------------------------------------------------
+
+class _Stop(Exception):
+    pass
+
+
+def _xsec_args(monkeypatch, **kwargs):
+    """The arguments `api.xsec` fingerprints, without fitting a panel."""
+    from types import SimpleNamespace
+
+    seen = {}
+
+    def capture(cfg, extra=0, command=None, args=None):
+        seen.update(args)
+        raise _Stop
+
+    index = pd.MultiIndex.from_arrays(
+        [pd.date_range("2022-01-01", periods=2, freq="4h")], names=["ts"])
+    panel = SimpleNamespace(symbols=["A"], delisted={},
+                            times=index.get_level_values("ts"))
+    monkeypatch.setattr("nullres.crosssec.load_panel", lambda *a, **k: panel)
+    monkeypatch.setattr("nullres.crosssec.fit_predict_panel",
+                        lambda *a, **k: (pd.Series([0.5, 0.5], index=index), []))
+    monkeypatch.setattr("nullres.crosssec.benchmarks", lambda *a, **k: {})
+    monkeypatch.setattr(api.audit_mod, "check_survivorship",
+                        lambda *a, **k: None)
+    monkeypatch.setattr(api, "trials_so_far", capture)
+    with pytest.raises(_Stop):
+        api.xsec(load_config("configs/xsec_4h.toml"), verbose=False, **kwargs)
+    return seen
+
+
+def test_xsec_defaults_add_nothing_to_the_fingerprint(monkeypatch):
+    from nullres.crosssec import UNIVERSE_2021_12
+
+    assert _xsec_args(monkeypatch) == {}
+    reordered = list(reversed(UNIVERSE_2021_12))
+    assert _xsec_args(monkeypatch, symbols=reordered, rebalance=42) == {}
+
+
+def test_xsec_symbol_order_does_not_matter(monkeypatch):
+    first = _xsec_args(monkeypatch, symbols=["ETHUSDT", "BTCUSDT", "SOLUSDT"])
+    second = _xsec_args(monkeypatch, symbols=["SOLUSDT", "ETHUSDT", "BTCUSDT"])
+    assert first == second == {"symbols": "BTCUSDT,ETHUSDT,SOLUSDT"}
+
+
+def test_xsec_records_the_universe_and_book_arguments(monkeypatch):
+    monkeypatch.setattr(api, "resolve_universe",
+                        lambda cfg, symbols=None, universe_month=None:
+                        (list(symbols or ["A", "B", "C"]), False))
+    args = _xsec_args(monkeypatch, universe_month="2021-12", top_n=40,
+                      top_k=2, rebalance=84)
+    assert args == {"universe": "2021-12", "top_n": 40, "top_k": 2,
+                    "rebalance": 84}
+    # Explicit symbols override the month, so the month must not be recorded.
+    assert _xsec_args(monkeypatch, universe_month="2021-12",
+                      symbols=["B", "A"]) == {"symbols": "A,B"}
+
+
+def test_only_non_default_arguments_are_kept():
+    assert api._changed(strategy=("ml_meta", "ml_meta"),
+                        holds=([720, 12, 48, 168, 336], api.SWEEP_HOLDS),
+                        transfer_start=(None, None)) == {}
+    assert api._changed(group=("x", "derivatives"),
+                        holds=([48, 12], api.SWEEP_HOLDS)) == {
+        "group": "x", "holds": "12,48"}

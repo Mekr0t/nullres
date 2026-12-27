@@ -148,6 +148,43 @@ reports "not applicable" rather than PASS. A green tick would claim the risk
 was ruled out when it was never examined, which is the same species of false
 assurance the audit exists to prevent.
 
+### 5b. Letting the label decide who was a candidate
+
+**The cross-sectional panel's own bug.** The liquidity screen was applied to the
+price *before* the forward return was taken, and rows without a label were then
+dropped:
+
+```python
+y = _relative_label(log_open.where(screen), horizon)   # screens t+1+h as well
+common = ranked.index.intersection(y.index)            # ...and drops the row at t
+```
+
+A coin that was in the top 40 on Monday and out of it a week later lost its
+label, and with it its place among Monday's candidates. Coins about to delist
+vanished the same way. On the real panel that removed **15,564 of 276,360**
+candidate rows (5.63%). Two smaller versions sat beside it: the books decided
+what could be held at `t` by asking whether the *next* return existed, and any
+symbol with fewer than 500 bars in total was discarded for dying young.
+
+It hid because every number in the panel was honest. The screen is trailing, no
+feature reads forward, the folds are purged — so the point-in-time check passes.
+The leak was in which rows *existed*, and nothing was checking that. A universe
+full of corpses did not help either: LUNA was in the sample, just not in the
+week it mattered.
+
+The fix keeps three questions apart. `Panel.tradable` says what could be traded
+at the close of `t` and is the only thing that admits a row or a position. The
+label is NaN when unknown, and removes nothing. Returns are marked to the last
+close when a coin stops trading, so holding into a delisting costs what it cost.
+
+**Detection:** `tests/test_crosssec_causality.py` rewrites everything after a
+cutoff — prices, volumes, delistings, who is in the top N — and asserts that
+features, candidates, predictions and books up to the cutoff are bit-identical.
+It looks for no particular bug, which is why it would have caught this one.
+
+**Cross-sectional numbers published before this fix were measured with the leak
+in place**, and have to be re-run before they are quoted as evidence.
+
 ## 6. Choosing hyperparameters on the test set
 
 Running 25 threshold combinations and reporting the best one is not
@@ -181,8 +218,8 @@ expect to reach by luck given `n_trials`. Searching 100 variants on pure noise
 yields a best-of-100 Sharpe around 0.6 for free.
 
 **The hard part is counting honestly.** `n_trials` was originally the number of
-strategies in the current run — six — for a project whose ledger now records 220
-parameter combinations. That understated the penalty on every result published
+strategies in the current run — six — for a project whose ledger now records 232
+parameter combinations (220 when the figures below were computed). That understated the penalty on every result published
 here. Deflating the best one (Sharpe 1.80) against six trials leaves 1.07;
 against the true count it leaves **0.22**, which is positive and far too
 small to trade.
@@ -220,6 +257,7 @@ Everything before that is a hypothesis.
 | `check_shuffled_label` | side channels: permuted labels must be unlearnable |
 | `check_null_data` | engine/split bugs: a random walk must yield no edge |
 | `check_survivorship` | leak 5 — a universe with no corpses in it |
+| `tests/test_crosssec_causality.py` | leak 5b — the panel's past must not depend on its future |
 | purged splits + `t_end` | leak 4, enforced by construction rather than checked |
 | ledger-derived `n_trials` | leak 6 — deflates against every variant tried |
 

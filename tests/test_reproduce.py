@@ -114,6 +114,25 @@ def test_filter_arithmetic(argv, expected, capsys):
 # The claims the documents rest on must have a step behind them
 # ---------------------------------------------------------------------------
 
+@pytest.mark.parametrize("document", ["RESEARCH.md", "docs/05-graveyard.md"])
+def test_the_documented_wide_panel_commands_match_the_steps(document):
+    """The headline result has 46 features, so its command must not drop nine.
+
+    Both documents once showed only the `data.metrics=false` form, which
+    switches the open-interest features off and reproduces something else.
+    """
+    text = (Path(__file__).resolve().parent.parent / document).read_text(
+        encoding="utf-8").replace("\\\n", " ")
+    documented = {
+        " ".join(line.split()[3:]).replace("--config", "-c")
+        for line in text.splitlines()
+        if line.startswith("python -m nullres xsec") and "--top-n" in line
+    }
+    steps = {" ".join(argv) for slug, _, argv, _ in STEPS
+             if slug in ("xsec-wide", "xsec-wide-37")}
+    assert documented == steps
+
+
 def test_every_documented_command_has_a_step():
     """RESEARCH.md and the graveyard quote figures from specific invocations.
 

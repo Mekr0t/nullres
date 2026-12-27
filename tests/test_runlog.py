@@ -424,3 +424,102 @@ def test_exact_rerun_reports_zero_distance(cfg, tmp_path):
     hits = find_similar(cfg, load_runs(str(tmp_path)), max_distance=0)
     assert hits and hits[0][0] == 0
     assert "exact re-run" in format_warning(hits)
+
+
+# ---------------------------------------------------------------------------
+# Command-line arguments are part of the experiment
+# ---------------------------------------------------------------------------
+
+WIDE = {"universe": "2021-12", "top_n": 40}
+
+
+@pytest.fixture
+def xsec_cfg():
+    return load_config("configs/xsec_4h.toml")
+
+
+def _legacy(cfg, command, runs_dir, **kwargs):
+    """Write a record in the schema that had no `args` field."""
+    record_run(cfg, command, runs_dir=str(runs_dir), **kwargs)
+    for path in runs_dir.glob("*.json"):
+        raw = json.loads(path.read_text())
+        raw.pop("args", None)
+        path.write_text(json.dumps(raw))
+
+
+def test_default_arguments_keep_the_old_fingerprint(xsec_cfg):
+    """Existing records of default runs must still match a re-run."""
+    assert config_hash(xsec_cfg, {}) == config_hash(xsec_cfg)
+    assert config_hash(xsec_cfg, None) == config_hash(xsec_cfg)
+    # Pinned to the value already in the ledger.
+    assert config_hash(xsec_cfg) == "3d7c17a06847"
+
+
+def test_universe_top_n_and_rebalance_count_separately(xsec_cfg, tmp_path):
+    from nullres.runlog import count_trials
+
+    variants = [{}, WIDE, {**WIDE, "top_n": 20}, {**WIDE, "rebalance": 84},
+                {**WIDE, "universe": "2022-06"}]
+    for args in variants:
+        record_run(xsec_cfg, "xsec", variants=6, args=args,
+                   runs_dir=str(tmp_path))
+    assert count_trials(load_runs(str(tmp_path))) == 6 * len(variants)
+
+
+def test_rerunning_with_the_same_arguments_adds_nothing(xsec_cfg, tmp_path):
+    """The pending run and its record must share one fingerprint."""
+    from nullres.runlog import count_trials
+
+    record = record_run(xsec_cfg, "xsec", variants=7, args=WIDE,
+                        runs_dir=str(tmp_path))
+    assert load_runs(str(tmp_path))[0].args == WIDE
+    pending = (config_hash(xsec_cfg, WIDE), "xsec", 7)
+    assert record.config_hash == pending[0]
+    assert count_trials(load_runs(str(tmp_path)), pending=pending) == 7
+
+
+def test_legacy_wide_and_narrow_records_count_separately(xsec_cfg, tmp_path):
+    from nullres.runlog import count_trials
+
+    _legacy(xsec_cfg, "xsec", tmp_path, variants=6,
+            notes="11 symbols, top_n=None")
+    _legacy(xsec_cfg, "xsec", tmp_path, variants=7,
+            notes="123 symbols, top_n=40")
+    runs = load_runs(str(tmp_path))
+    assert count_trials(runs) == 13
+
+    # A new wide run is the same look as the legacy wide one, and so is a
+    # default run against the legacy narrow one.
+    for args, variants in ((WIDE, 7), ({}, 6)):
+        pending = (config_hash(xsec_cfg, args), "xsec", variants)
+        assert count_trials(runs, pending=pending) == 13
+
+
+def test_legacy_transfer_start_is_derived(tmp_path):
+    from nullres.runlog import count_trials
+
+    deriv = load_config("configs/btc_4h_deriv.toml")
+    deriv.strategies = ["ml_meta"]
+    _legacy(deriv, "robust", tmp_path, variants=24)
+    args = {"transfer_start": "2021-12"}
+    pending = (config_hash(deriv, args), "robust", 24)
+    assert count_trials(load_runs(str(tmp_path)), pending=pending) == 24
+
+
+def test_a_different_universe_is_new_data_not_a_near_miss(xsec_cfg, tmp_path):
+    record_run(xsec_cfg, "xsec", verdict="KILLED", args=WIDE,
+               runs_dir=str(tmp_path))
+    runs = load_runs(str(tmp_path))
+
+    assert find_similar(xsec_cfg, runs, args=WIDE)[0][0] == 0
+    assert not find_similar(xsec_cfg, runs)
+    assert not find_similar(xsec_cfg, runs, args={**WIDE, "top_n": 20})
+    # How the book is traded is tuning on the same data.
+    hits = find_similar(xsec_cfg, runs, args={**WIDE, "rebalance": 84})
+    assert hits[0][:2] == (1, ["args.rebalance"])
+
+
+def test_transfer_arguments_do_not_hide_a_killed_config(cfg, tmp_path):
+    record_run(cfg, "robust", verdict="KILLED",
+               args={"transfer_start": "2021-12"}, runs_dir=str(tmp_path))
+    assert find_similar(cfg, load_runs(str(tmp_path)))[0][0] == 0

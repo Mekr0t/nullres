@@ -389,14 +389,19 @@ trading in 2021-12 (**136** symbols, including 9 that later delisted), screened
 to the top 40 by *trailing* dollar volume.
 
 ```bash
+# 46 features: the headline result
 python -m nullres xsec --config configs/xsec_4h.toml --universe 2021-12 --top-n 40 \
-    --set data.metrics=false
+    --verify
+
+# 37-feature variant: open-interest features switched off
+python -m nullres xsec --config configs/xsec_4h.toml --universe 2021-12 --top-n 40 \
+    --set data.metrics=false --verify
 ```
 
 **The original width comparison was confounded, and I nearly published it.**
-The narrow panel carries 46 features; this one carries 37, because fetching
-open-interest metrics for 136 symbols is a multi-hour download and the run sets
-`--set data.metrics=false`. So "AUC rose 0.5450 -> 0.5575 because the universe
+The narrow panel carries 46 features; the wide one then carried 37, because
+fetching open-interest metrics for 136 symbols is a multi-hour download and that
+run set `--set data.metrics=false`. So "AUC rose 0.5450 -> 0.5575 because the universe
 got wider" was crediting width with a change that also stripped out nine
 features — including `ls_accounts`, which the derivatives section above calls
 the single most important feature in the model. The derivatives ablation was

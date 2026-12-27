@@ -50,6 +50,10 @@ def shuffled_label_auc(panel, cfg, seed: int = 0) -> float:
     depend on processing order — reproducible only so long as nothing upstream
     changed how the panel is grouped, which is not a property worth relying on
     in a control whose whole job is to be trustworthy.
+
+    Only known labels are permuted. A NaN stays on the row it was on: moving it
+    would change which rows are trained on, so the control would no longer be
+    the same experiment with the signal removed.
     """
     from nullres.crosssec import Panel, fit_predict_panel
 
@@ -61,16 +65,16 @@ def shuffled_label_auc(panel, cfg, seed: int = 0) -> float:
         # order the values arrive in — so row order would otherwise decide which
         # symbol got which label. Sorting first makes the symbol -> label
         # assignment a function of the timestamp alone.
-        ordered = group.sort_index(level="symbol")
+        ordered = group.dropna().sort_index(level="symbol")
         drawn = pd.Series(rng.permutation(ordered.to_numpy()), index=ordered.index)
         return drawn.reindex(group.index)
 
     shuffled = panel.y.groupby(level="ts", group_keys=False).apply(permute)
 
     control = Panel(features=panel.features, y=shuffled, ret_next=panel.ret_next,
-                    funding=panel.funding, times=panel.times,
-                    horizon=panel.horizon, symbols=panel.symbols,
-                    delisted=panel.delisted)
+                    tradable=panel.tradable, funding=panel.funding,
+                    times=panel.times, horizon=panel.horizon,
+                    symbols=panel.symbols, delisted=panel.delisted)
     _, reports = fit_predict_panel(control, cfg, verbose=False)
     return float(np.nanmean([r["auc"] for r in reports]))
 
@@ -90,7 +94,8 @@ def survivors_only_auc(panel, cfg) -> float | None:
     alive = panel.features.index.get_level_values("symbol").isin(keep)
 
     control = Panel(features=panel.features[alive], y=panel.y[alive],
-                    ret_next=panel.ret_next[keep], funding=panel.funding[keep],
+                    ret_next=panel.ret_next[keep],
+                    tradable=panel.tradable[keep], funding=panel.funding[keep],
                     times=panel.times, horizon=panel.horizon,
                     symbols=keep, delisted={})
     _, reports = fit_predict_panel(control, cfg, verbose=False)

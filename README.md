@@ -204,8 +204,10 @@ well as it appears to:
   deflated  2.02   1.29   0.90   0.60   0.45   0.30   0.19
 ```
 
-The ledger holds **220 distinct trials**, and `nullres` reads the count from it,
+The ledger holds **232 distinct trials**, and `nullres` reads the count from it,
 so the correction applies itself rather than depending on anyone remembering to.
+(The figures here were deflated at 220, before wide and narrow panels were
+counted separately.)
 Deflating the best result against 220 leaves **0.45** — the largest surviving
 figure this project has produced.
 

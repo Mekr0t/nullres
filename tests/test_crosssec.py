@@ -79,18 +79,19 @@ def test_label_is_balanced_in_every_regime():
     rising = make_log_open(seed=1).add(np.linspace(0, 2, 400), axis=0)
     crashing = make_log_open(seed=1).add(np.linspace(0, -2, 400), axis=0)
     for frame in (rising, crashing):
-        y = _relative_label(frame, horizon=12)
+        y = _relative_label(frame, horizon=12, tradable=frame.notna())
         assert 0.45 < y.mean() < 0.55, f"base rate {y.mean():.3f} is not balanced"
 
 
 def test_label_never_uses_the_bar_it_is_decided_on():
     """Return runs open[t+1] -> open[t+1+h]; tampering earlier must not matter."""
     base = make_log_open(seed=2)
-    y_base = _relative_label(base, horizon=12)
+    y_base = _relative_label(base, horizon=12, tradable=base.notna())
 
     tampered = base.copy()
     tampered.iloc[:100] += 5.0          # rewrite the distant past
-    y_after = _relative_label(tampered, horizon=12)
+    y_after = _relative_label(tampered, horizon=12,
+                              tradable=tampered.notna())
 
     late = y_base.index.get_level_values("ts") > base.index[120]
     pd.testing.assert_series_equal(y_base[late], y_after[y_after.index.isin(y_base[late].index)])
@@ -129,6 +130,7 @@ def test_book_is_dollar_neutral_and_delisted_symbols_are_flat():
         index=pd.MultiIndex.from_product([times, symbols], names=["ts", "symbol"]),
     )
     panel = Panel(features=pd.DataFrame(), y=pd.Series(dtype=float), ret_next=ret,
+                  tradable=ret.notna(),
                   funding=pd.DataFrame(0.0, index=times, columns=symbols),
                   times=times, horizon=12, symbols=symbols)
 
@@ -187,6 +189,7 @@ def test_benchmarks_are_restricted_to_the_out_of_sample_window():
     ret = pd.DataFrame(-0.05, index=times, columns=symbols)   # brutal early period
     ret.loc[times[100]:] = 0.01
     panel = Panel(features=pd.DataFrame(), y=pd.Series(dtype=float), ret_next=ret,
+                  tradable=ret.notna(),
                   funding=pd.DataFrame(0.0, index=times, columns=symbols),
                   times=times, horizon=12, symbols=symbols)
 
@@ -209,6 +212,7 @@ def test_static_reference_benchmark_is_dollar_neutral():
     times = pd.date_range("2022-01-01", periods=50, freq="4h")
     panel = Panel(features=pd.DataFrame(), y=pd.Series(dtype=float),
                   ret_next=pd.DataFrame(0.01, index=times, columns=symbols),
+                  tradable=pd.DataFrame(True, index=times, columns=symbols),
                   funding=pd.DataFrame(0.0, index=times, columns=symbols),
                   times=times, horizon=12, symbols=symbols)
 
@@ -259,25 +263,31 @@ def test_liquidity_screen_ignores_newly_listed_coins():
     assert screen["OLD"].iloc[-1]
 
 
-def test_screened_out_symbols_do_not_affect_ranks():
-    """Ranks must be computed within the tradable set, not the whole archive."""
+def test_ranks_ignore_rows_that_are_not_candidates():
+    """Ranks are computed within the tradable set, not the whole archive.
+
+    `load_panel` stacks only tradable rows; that a screened-out coin cannot
+    reach the features at all is asserted end to end in
+    `test_crosssec_causality.py`.
+    """
     from nullres.crosssec import _cross_sectional_rank
 
     idx = pd.date_range("2022-01-01", periods=2, freq="4h", name="ts")
-    values = {"A": 1.0, "B": 3.0, "C": 2.0, "JUNK": 99.0}
+    values = {"A": 1.0, "B": 3.0, "C": 2.0}
     frame = pd.concat(
         {s: pd.DataFrame({"f": [v, v]}, index=idx) for s, v in values.items()},
         names=["symbol", "ts"],
     ).swaplevel().sort_index()
 
-    screen = pd.DataFrame({"A": True, "B": True, "C": True, "JUNK": False},
-                          index=idx)
-    ranked = _cross_sectional_rank(frame, screen)
+    # JUNK has the largest raw value but is only a candidate at the second bar.
+    frame.loc[(idx[1], "JUNK"), "f"] = 99.0
+    ranked = _cross_sectional_rank(frame.sort_index())
 
-    # JUNK has the largest raw value; excluding it makes B the top of three.
+    # Without it B is the top of three; with it, third of four.
     assert ranked.loc[(idx[0], "B"), "f"] == pytest.approx(1.0)
     assert ranked.loc[(idx[0], "A"), "f"] == pytest.approx(1 / 3)
-    assert pd.isna(ranked.loc[(idx[0], "JUNK"), "f"])
+    assert (idx[0], "JUNK") not in ranked.index
+    assert ranked.loc[(idx[1], "B"), "f"] == pytest.approx(3 / 4)
 
 
 def test_funding_is_charged_on_held_positions():
@@ -289,6 +299,7 @@ def test_funding_is_charged_on_held_positions():
     panel = Panel(
         features=pd.DataFrame(), y=pd.Series(dtype=float),
         ret_next=pd.DataFrame(0.0, index=times, columns=symbols),
+        tradable=pd.DataFrame(True, index=times, columns=symbols),
         funding=pd.DataFrame({"A": 0.001, "B": 0.0}, index=times),
         times=times, horizon=12, symbols=symbols,
     )
@@ -331,7 +342,7 @@ def _reference_panel_positions(proba, panel, top_k=3, rebalance=42,
                 current[ranked.index[:top_k]] = 1.0 / top_k
                 if allow_short:
                     current[ranked.index[-top_k:]] = -1.0 / top_k
-        alive = panel.ret_next.loc[ts].notna()
+        alive = panel.tradable.loc[ts]
         positions.loc[ts] = _neutralise(current.where(alive, 0.0), allow_short)
     return positions
 
@@ -355,16 +366,21 @@ def _panel_with_deaths(n_ts=400, n_sym=14, seed=0, deaths=4):
     symbols = [f"S{i}USDT" for i in range(n_sym)]
     ret = pd.DataFrame(rng.normal(0, 0.02, (n_ts, n_sym)),
                        index=times, columns=symbols)
+    tradable = pd.DataFrame(True, index=times, columns=symbols)
     for j in range(deaths):                      # staggered delistings
         ret.iloc[120 + j * 40:, j] = np.nan
+        tradable.iloc[120 + j * 40:, j] = False
+    # The final bars have no next return but are still tradable. The two masks
+    # must differ somewhere, or using the wrong one would go unnoticed.
+    ret.iloc[-2:] = np.nan
 
     idx = pd.MultiIndex.from_product([times, symbols], names=["ts", "symbol"])
     proba = pd.Series(rng.random(len(idx)), index=idx)
     # Some bars have no prediction at all, exercising the carry-forward path.
     proba.iloc[: n_sym * 3] = np.nan
     panel = Panel(features=pd.DataFrame(index=idx), y=pd.Series(dtype=float),
-                  ret_next=ret, funding=ret * 0.0, times=times, horizon=6,
-                  symbols=symbols)
+                  ret_next=ret, tradable=tradable, funding=ret * 0.0,
+                  times=times, horizon=6, symbols=symbols)
     return panel, proba
 
 
@@ -411,7 +427,7 @@ def test_equal_weight_book_matches_the_original_loop_exactly():
     from nullres.crosssec import _equal_weight_book
 
     panel, _ = _panel_with_deaths()
-    alive = panel.ret_next.notna()
+    alive = panel.tradable
     fast = _equal_weight_book(alive, 42)
     slow = _reference_equal_weight(alive, 42)
     assert np.array_equal(fast.to_numpy(), slow.to_numpy())
@@ -422,7 +438,7 @@ def test_equal_weight_drifts_below_fully_invested_after_a_death():
     from nullres.crosssec import _equal_weight_book
 
     panel, _ = _panel_with_deaths()
-    alive = panel.ret_next.notna()
+    alive = panel.tradable
     book = _equal_weight_book(alive, 42)
     gross = book.sum(axis=1)
     assert gross.min() < 1.0 - 1e-9, "no drift occurred, so nothing was tested"

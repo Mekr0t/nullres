@@ -48,14 +48,35 @@ log = logging.getLogger(__name__)
 SWEEP_ENTRIES = [0.52, 0.54, 0.56, 0.58, 0.60]
 SWEEP_HOLDS = [12, 48, 168, 336, 720]
 
+# Default counterparties for `robust`'s cross-symbol transfer test.
+TRANSFER_SYMBOLS = ("ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT")
+
 # Slippage levels for the xsec cost-sensitivity table. The config's own rate is
 # prepended. 8bps is about right for BTC perps and fiction for thin alts —
 # which is exactly what a wide long/short book shorts.
 COST_LEVELS = (25.0, 50.0, 100.0)
 
 
+def _changed(**params: tuple[Any, Any]) -> dict[str, Any]:
+    """The (value, default) pairs that differ, ready for the run fingerprint.
+
+    Defaults are left out so that records written before arguments were
+    fingerprinted still match a re-run. Lists are sorted: the order symbols or
+    grid values were typed in does not make a different experiment.
+    """
+    out = {}
+    for name, (value, default) in params.items():
+        if isinstance(value, (list, tuple)):
+            value = ",".join(map(str, sorted(set(value))))
+            default = (None if default is None
+                       else ",".join(map(str, sorted(set(default)))))
+        if value is not None and value != default:
+            out[name] = value
+    return out
+
+
 def _record(cfg, command: str, metrics=None, verdict=None, notes: str = "",
-            variants: int = 1, enabled: bool = True):
+            variants: int = 1, enabled: bool = True, args=None):
     """Append to the run ledger. Never fatal.
 
     A bookkeeping bug destroying a backtest that already ran is the wrong
@@ -69,13 +90,13 @@ def _record(cfg, command: str, metrics=None, verdict=None, notes: str = "",
 
     try:
         return record_run(cfg, command, metrics=metrics, verdict=verdict,
-                          notes=notes, variants=variants)
+                          notes=notes, variants=variants, args=args)
     except Exception as exc:                              # noqa: BLE001
         log.warning("  (run log write failed: %s: %s)", type(exc).__name__, exc)
         return None
 
 
-def killed_warning(cfg) -> str:
+def killed_warning(cfg, args: dict[str, Any] | None = None) -> str:
     """Has something within a few parameters of this config already been killed?
 
     Empty string when there is nothing to say. This is the reason the machine
@@ -85,7 +106,7 @@ def killed_warning(cfg) -> str:
     from nullres.runlog import find_similar, format_warning, load_runs
 
     try:
-        return format_warning(find_similar(cfg, load_runs()))
+        return format_warning(find_similar(cfg, load_runs(), args=args))
     except OSError:
         return ""
 
@@ -105,14 +126,16 @@ def fetch(cfg: RunConfig) -> FetchResult:
 
 def ledger(verdict: str | None = None, limit: int = 25) -> LedgerView:
     """Read the run ledger. `verdict` filters; `limit` is a display hint."""
-    from nullres.runlog import count_trials, load_runs, unrecorded_variants
+    from nullres.runlog import (
+        count_trials, fingerprint, load_runs, unrecorded_variants,
+    )
 
     runs = load_runs()
     shown = [r for r in runs if r.verdict == verdict.upper()] if verdict else runs
     return LedgerView(
         runs=shown,
         n_total=len(runs),
-        n_configs=len({r.config_hash for r in runs}),
+        n_configs=len({fingerprint(r) for r in runs}),
         n_trials=count_trials(runs),
         killed=sum(1 for r in runs if r.verdict == "KILLED"),
         survived=sum(1 for r in runs if r.verdict == "SURVIVED"),
@@ -158,9 +181,11 @@ def run(cfg: RunConfig, n_trials: int | None = None, ablate: str | None = None,
             feature set. Turning the data off in the config is NOT a controlled
             comparison; see `pipeline.ablate`.
     """
-    warning = killed_warning(cfg)
+    args = _changed(ablate=(ablate or None, None))
+    warning = killed_warning(cfg, args)
     if n_trials is None:
-        n_trials = trials_so_far(cfg, extra=len(cfg.strategies) + 1, command="run")
+        n_trials = trials_so_far(cfg, extra=len(cfg.strategies) + 1,
+                                 command="run", args=args)
     elif n_trials < 1:
         raise ConfigError(f"n_trials must be at least 1, got {n_trials}")
 
@@ -180,7 +205,8 @@ def run(cfg: RunConfig, n_trials: int | None = None, ablate: str | None = None,
     else:
         metrics = run_pipeline(cfg, n_trials=n_trials, verbose=verbose)
 
-    record_obj = _record(cfg, "run", variants=len(metrics), enabled=record, metrics={
+    record_obj = _record(cfg, "run", variants=len(metrics), enabled=record,
+                         args=args, metrics={
         "n_trials_used": n_trials,
         **{name: {k: m[k] for k in ("total_return", "sharpe", "max_dd", "t_stat",
                                     "n_trades", "deflated_sharpe")}
@@ -260,7 +286,10 @@ def sweep(cfg: RunConfig, strategy: str, entries=None, holds=None,
 
     cells = pd.DataFrame(rows)
     record_obj = _record(cfg, "sweep", notes=f"strategy={strategy}",
-                         variants=len(cells), enabled=record)
+                         variants=len(cells), enabled=record,
+                         args=_changed(strategy=(strategy, "ml_meta"),
+                                       entries=(entries, SWEEP_ENTRIES),
+                                       holds=(holds, SWEEP_HOLDS)))
     return SweepResult(cfg=cfg, strategy=strategy, entries=entries, holds=holds,
                        cells=cells, record=record_obj)
 
@@ -308,6 +337,8 @@ def robust(cfg: RunConfig, strategy: str, symbols: list[str],
     record_obj = _record(
         logged, "robust", verdict=outcome, variants=len(grid) + len(transfer),
         notes=f"strategy={strategy}; " + " | ".join(notes), enabled=record,
+        args=_changed(transfer_symbols=(list(symbols), TRANSFER_SYMBOLS),
+                      transfer_start=(transfer_start or None, None)),
         metrics={
             "strategy": strategy,
             "neighbourhood_positive": float((grid["sharpe"] > 0).mean()),
@@ -351,6 +382,7 @@ def ablate(cfg: RunConfig, group: str = "derivatives", record: bool = True,
 
     t_stat, p_value = sps.ttest_rel(with_group, without)
     record_obj = _record(cfg, "ablate", notes=f"group={group}", variants=2,
+                         args=_changed(group=(group, "derivatives")),
                          enabled=record, metrics={
                              "group": group,
                              "auc_with": float(with_group.mean()),
@@ -435,14 +467,29 @@ def xsec(cfg: RunConfig, symbols: list[str] | None = None,
             the entire walk-forward.
     """
     from nullres.crosssec import (
-        backtest_panel, benchmarks, fit_predict_panel, load_panel,
-        panel_positions,
+        UNIVERSE_2021_12, backtest_panel, benchmarks, fit_predict_panel,
+        load_panel, panel_positions,
     )
+
+    # Explicit symbols override the month. The CLI passes both after enumerating
+    # the universe itself, so the month is only dropped if the lists disagree —
+    # otherwise the run would be fingerprinted as a universe it did not cover.
+    if symbols and universe_month and set(symbols) != set(
+            resolve_universe(cfg, None, universe_month)[0]):
+        universe_month = None
 
     resolved, was_hardcoded = resolve_universe(cfg, symbols, universe_month)
     if hardcoded is None:
         hardcoded = was_hardcoded
     symbols = resolved
+
+    args = _changed(
+        universe=(universe_month, None),
+        symbols=(None if universe_month else symbols, UNIVERSE_2021_12),
+        top_n=(top_n or None, None),
+        top_k=(top_k or None, None),
+        rebalance=(rebalance, 42),
+    )
 
     panel = load_panel(cfg, symbols, top_n=top_n, verbose=verbose)
     survivorship = audit_mod.check_survivorship(
@@ -469,7 +516,8 @@ def xsec(cfg: RunConfig, symbols: list[str] | None = None,
 
     books = benchmarks(panel, cfg.cost, oos_times, rebalance=rebalance)
     if n_trials is None:
-        n_trials = trials_so_far(cfg, extra=len(books) + len(ks), command="xsec")
+        n_trials = trials_so_far(cfg, extra=len(books) + len(ks),
+                                 command="xsec", args=args)
     elif n_trials < 1:
         raise ConfigError(f"n_trials must be at least 1, got {n_trials}")
 
@@ -506,7 +554,7 @@ def xsec(cfg: RunConfig, symbols: list[str] | None = None,
 
     record_obj = _record(
         cfg, "xsec", notes=f"{len(panel.symbols)} symbols, top_n={top_n}",
-        variants=len(results), enabled=record, metrics={
+        variants=len(results), enabled=record, args=args, metrics={
             "n_symbols": len(panel.symbols),
             "n_delisted": len(panel.delisted),
             "n_features": int(panel.features.shape[1]),

@@ -17,7 +17,10 @@ from nullres.errors import InsufficientDataError
 
 
 def _drawdown(equity: pd.Series) -> pd.Series:
-    return equity / equity.cummax() - 1.0
+    # Equity is recorded AFTER each bar, so the 1.0 the account started with is
+    # not in the series. Without that floor a loss on the first bar is its own
+    # peak: 0.90, 0.95, 1.00 reported no drawdown at all.
+    return equity / equity.cummax().clip(lower=1.0) - 1.0
 
 
 def summarize(result, bars_per_year: int, n_trials: int = 1,

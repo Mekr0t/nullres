@@ -21,15 +21,18 @@ ledger holds every one of them:
   robust  130      sweep  50      run  24      xsec  14      ablate  2
 ```
 
-**That 220 is a floor, for one reason beyond the two records that predate
-variant counting.** The ledger fingerprints a run by its config file, and the
-narrow and wide panels are the same file — `--universe` and `--top-n` are
-command-line arguments, not config keys. So two genuinely different experiments
-on two different universes collapse into one entry. Counting them separately
-would give 232. The correction is small enough not to change any conclusion
-here (roughly 0.01 on a deflated Sharpe) and is left alone rather than papered
-over, but it points the same way everything else in this section does: the true
-exposure is higher than the number, never lower.
+**The tables below were deflated at 220, and the ledger now counts 232.** It
+used to fingerprint a run by its config file alone, and the narrow and wide
+panels are the same file — `--universe` and `--top-n` are command-line
+arguments, not config keys — so two experiments on two different universes
+collapsed into one entry. Every argument that changes an experiment is now part
+of the fingerprint. Older records do not carry their arguments, so those are
+derived when the ledger is read, without rewriting it: a panel of more than 11
+symbols was the `2021-12` universe, and the `robust` runs on the derivatives
+config used `--transfer-start 2021-12`. The difference of 12 is all `xsec` (14 to
+26). It is worth roughly 0.01 on a deflated Sharpe and changes no conclusion
+here. The figures will be updated when the experiments are re-run. 232 is still
+a floor: two records predate variant counting and count as one trial each.
 
 `prior_trials` used to declare an estimated 214 combinations explored before the
 ledger existed. It is now **0**, because `scripts/reproduce_all.py` re-ran that
@@ -416,9 +419,18 @@ archives.
 ```bash
 python -m nullres run    --config configs/btc_4h.toml
 python -m nullres ablate --config configs/btc_4h_deriv.toml
+
+# wide panel, 46 features: the headline k=2 result
 python -m nullres xsec   --config configs/xsec_4h.toml --universe 2021-12 \
-                         --top-n 40 --set data.metrics=false
+                         --top-n 40 --verify
+
+# wide panel, 37-feature variant: open-interest features switched off
+python -m nullres xsec   --config configs/xsec_4h.toml --universe 2021-12 \
+                         --top-n 40 --set data.metrics=false --verify
 ```
+
+The 46-feature panel needs open-interest metrics for every symbol, a multi-hour
+download (`scripts/precache_metrics.py`).
 
 Pinned dependency versions are in `requirements.txt`. Backtest numbers are only
 comparable across runs when the numerics are identical — a changed default in a

@@ -23,6 +23,7 @@ class FakePanel:
 
     def __init__(self, ret_next, delisted=None, y=None):
         self.ret_next = ret_next
+        self.tradable = ret_next.notna()
         self.delisted = delisted or {}
         self.y = y
         self.times = ret_next.index
@@ -438,3 +439,35 @@ def test_shuffled_labels_do_not_depend_on_group_order():
 
     first, second = captured[0], captured[1].reindex(captured[0].index)
     assert first.equals(second), "permutation changed with group order"
+
+
+def test_shuffled_labels_leave_unknown_labels_where_they_were(monkeypatch):
+    """Moving a NaN changes which rows are trained on, not just their labels.
+
+    The control has to be the same experiment with the signal removed. If the
+    permutation carried unknown labels around, it would also be a different
+    training set.
+    """
+    import nullres.crosssec as C
+    from nullres.panelaudit import shuffled_label_auc
+
+    ts = pd.date_range("2022-01-01", periods=30, freq="4h")
+    names = list("ABCDEF")
+    idx = pd.MultiIndex.from_product([ts, names], names=["ts", "symbol"])
+    y = pd.Series(np.tile([1.0, 0.0, 1.0, 0.0, np.nan, 1.0], 30), index=idx)
+    y.loc[ts[-3:]] = np.nan                      # the horizon runs off the end
+
+    seen = []
+    monkeypatch.setattr(C, "fit_predict_panel", lambda panel, cfg, verbose: (
+        seen.append(panel.y), [{"auc": 0.5}]))
+
+    base = FakePanel(pd.DataFrame(0.0, index=ts, columns=names), y=y)
+    base.features, base.funding, base.horizon = pd.DataFrame(index=idx), None, 1
+    shuffled_label_auc(base, cfg=None)
+
+    shuffled = seen[0]
+    assert shuffled.index.equals(y.index)
+    assert shuffled.isna().equals(y.isna()), "an unknown label moved"
+    per_bar = shuffled.groupby(level="ts").sum()
+    assert per_bar.equals(y.groupby(level="ts").sum()), "balance not preserved"
+    assert not shuffled.equals(y), "nothing was permuted"

@@ -133,7 +133,8 @@ def coherence_warnings(cfg, bars: pd.DataFrame) -> list[str]:
     return out
 
 
-def trials_so_far(cfg, extra: int = 0, command: str | None = None) -> int:
+def trials_so_far(cfg, extra: int = 0, command: str | None = None,
+                  args: dict | None = None) -> int:
     """Multiple-testing exposure: everything looked at before reporting this.
 
     Reads the run ledger rather than counting strategies in the current run.
@@ -144,7 +145,8 @@ def trials_so_far(cfg, extra: int = 0, command: str | None = None) -> int:
     `extra` is how many variants the run about to happen will evaluate. It is
     folded into the ledger's own dedupe rather than added on top — see
     `runlog.count_trials` — so verifying an existing result does not inflate
-    that result's own correction.
+    that result's own correction. `args` must be what the run will be recorded
+    with, or the pending run and its own record would not dedupe.
     """
     from nullres.runlog import config_hash, count_trials, load_runs
 
@@ -152,7 +154,8 @@ def trials_so_far(cfg, extra: int = 0, command: str | None = None) -> int:
         history = load_runs()
     except OSError:
         history = []
-    pending = (config_hash(cfg), command, extra) if command and extra else None
+    pending = ((config_hash(cfg, args), command, extra)
+               if command and extra else None)
     return max(count_trials(history, prior=getattr(cfg, "prior_trials", 0),
                             pending=pending) + (0 if pending else extra), 1)
 

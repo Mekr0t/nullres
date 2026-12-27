@@ -53,11 +53,18 @@ UNIVERSE_2021_12 = [
 
 @dataclass
 class Panel:
-    """A tidy panel: MultiIndex (ts, symbol) features, plus per-bar returns."""
+    """A tidy panel: MultiIndex (ts, symbol) features, plus per-bar returns.
 
-    features: pd.DataFrame          # MultiIndex (ts, symbol)
-    y: pd.Series                    # 1 if the symbol beats the cross-sectional median
+    Three questions are kept apart here, because answering one with another is
+    lookahead. *May I trade this at t?* is `tradable`, and only `tradable`.
+    *What happened next?* is `y` (training) and `ret_next` (evaluation), and
+    whether either of those EXISTS is itself a fact about the future.
+    """
+
+    features: pd.DataFrame          # MultiIndex (ts, symbol), one row per candidate
+    y: pd.Series                    # 1 if it beats the median; NaN if not yet known
     ret_next: pd.DataFrame          # ts x symbol, open[t+1] -> open[t+2] log return
+    tradable: pd.DataFrame          # ts x symbol bool, decided at the close of t
     funding: pd.DataFrame           # ts x symbol, funding cost per bar for a long
     times: pd.DatetimeIndex
     horizon: int
@@ -95,7 +102,10 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
     for symbol in symbols:
         bars = load_binance(symbol, d.interval, d.start, d.end, d.cache_dir,
                             verbose=False, market="um", required=False)
-        if bars is None or len(bars) < 500:
+        # Absent data only. A minimum on len(bars) would be a minimum on how
+        # long the coin WENT ON to trade: it deletes the ones that died young.
+        # The screen's trailing `min_history` is the point-in-time version.
+        if bars is None or bars.empty:
             continue
         bars_by_symbol[symbol] = bars
         if bars.index[-1] < pd.Timestamp(d.end) - pd.Timedelta(days=60):
@@ -113,8 +123,12 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
     log_open = pd.DataFrame(
         {s: np.log(b["open"]) for s, b in bars_by_symbol.items()}
     ).reindex(times)
+    log_close = pd.DataFrame(
+        {s: np.log(b["close"]) for s, b in bars_by_symbol.items()}
+    ).reindex(times)
 
-    screen = None
+    # What could be traded at each bar, from that bar and earlier ones only.
+    tradable = log_open.notna()
     if top_n:
         from nullres.data.universe import liquidity_screen
 
@@ -130,9 +144,14 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
             log.info("  liquidity screen: top %d by %d-bar trailing volume; "
                      "%d of %d symbols ever qualify", top_n, screen_window,
                      len(keep), len(bars_by_symbol))
+        if len(keep) < 3:
+            raise InsufficientDataError(
+                f"only {len(keep)} symbols ever pass the top-{top_n} liquidity "
+                f"screen; need at least 3 for a cross-section"
+            )
         bars_by_symbol = {s: bars_by_symbol[s] for s in keep}
-        screen = screen[keep]
-        log_open = log_open[keep]
+        log_open, log_close = log_open[keep], log_close[keep]
+        tradable = tradable[keep] & screen[keep]
 
     _guard_metrics_fetch(d, list(bars_by_symbol))
 
@@ -154,6 +173,10 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
     for done, (symbol, bars) in enumerate(bars_by_symbol.items(), start=1):
         sym_cfg = _symbol_cfg(d, symbol)
         fund, metrics = load_auxiliary(sym_cfg, verbose=False, bars=bars)
+        if len(bars) < 2:
+            # The as-of join infers the bar interval from the spacing, and a
+            # single bar has none.
+            fund = metrics = None
         per_symbol[symbol] = build_features(bars, funding=fund, metrics=metrics)
 
         if verbose and wide and (done % 10 == 0 or done == len(bars_by_symbol)):
@@ -179,11 +202,10 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
 
     # open[t+1] -> open[t+2], per symbol. Same convention as the single-asset
     # engine: decided at close of t, filled at open of t+1.
-    ret_next = log_open.shift(-2) - log_open.shift(-1)
-    if screen is not None:
-        # Un-screened symbols are not tradable, so they must not contribute
-        # returns, ranks, or peer-group medians.
-        ret_next = ret_next.where(screen)
+    # Masked by what was tradable at t, never by what was tradable afterwards.
+    price = _mark_price(log_open, log_close)
+    del log_open, log_close
+    ret_next = (price.shift(-2) - price.shift(-1)).where(tradable)
 
     funding = pd.DataFrame(funding_cols).reindex(times).fillna(0.0)
 
@@ -198,10 +220,12 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
     # precision irrelevant, but near-ties reorder and the model's binning shifts
     # with them. Trading a numerical change in the headline result for memory is
     # not a trade this repo can make quietly, so the frames stay float64 and the
-    # peak is cut by holding fewer copies at once instead.
+    # peak is cut by holding fewer copies at once instead — and by stacking only
+    # the candidate rows, since the screen discards most of the grid anyway.
     built = list(per_symbol)
     frame = pd.concat(
-        {s: f.reindex(times) for s, f in per_symbol.items()},
+        {s: f.reindex(times[tradable[s].to_numpy()])
+         for s, f in per_symbol.items()},
         names=["symbol", "ts"],
     ).swaplevel().sort_index()
     per_symbol.clear()          # ~400MB, no longer needed once stacked
@@ -210,16 +234,17 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
                  f"{len(frame):,}", frame.shape[1],
                  f"{frame.memory_usage(deep=True).sum() / 1e6:,.0f}")
 
-    ranked = _cross_sectional_rank(frame, screen)
+    ranked = _cross_sectional_rank(frame)
     del frame                   # another ~400MB, before the label is built
-    y = _relative_label(log_open.where(screen) if screen is not None else log_open,
-                        cfg.label.horizon)
+    # The label is aligned to the candidates, never the other way round.
+    # Intersecting the two would drop every coin whose future is missing.
+    y = _relative_label(price, cfg.label.horizon, tradable).reindex(ranked.index)
 
-    common = ranked.index.intersection(y.index)
     return Panel(
-        features=ranked.loc[common],
-        y=y.loc[common],
+        features=ranked,
+        y=y,
         ret_next=ret_next,
+        tradable=tradable,
         funding=funding,
         times=times,
         horizon=cfg.label.horizon,
@@ -273,8 +298,19 @@ def _symbol_cfg(data_cfg, symbol: str):
     return out
 
 
-def _cross_sectional_rank(frame: pd.DataFrame,
-                          screen: pd.DataFrame | None = None) -> pd.DataFrame:
+def _mark_price(log_open: pd.DataFrame, log_close: pd.DataFrame) -> pd.DataFrame:
+    """Log price at which a position is marked at the start of each bar.
+
+    The open where the bar exists. Where it does not, the close of the last bar
+    that did: roughly what a delisted perp settles at, and the only price anyone
+    still has during an outage. Without this a coin that dies has no price, a
+    missing price has no return, and the loss that killed it never reaches the
+    book. NaN only before a symbol's first bar.
+    """
+    return log_open.where(log_open.notna(), log_close.ffill())
+
+
+def _cross_sectional_rank(frame: pd.DataFrame) -> pd.DataFrame:
     """Replace each feature with its percentile rank WITHIN each timestamp.
 
     This is the transformation that makes the panel comparable. A raw RSI of 70
@@ -285,26 +321,19 @@ def _cross_sectional_rank(frame: pd.DataFrame,
 
     Uses only data at time t across symbols, so it is point-in-time safe.
 
-    When a liquidity `screen` is supplied, ranks are computed only among the
-    tradable symbols at that bar. Ranking against illiquid names would produce
-    an ordering you cannot act on, and would shift every percentile as coins
-    drift in and out of the archive.
+    `frame` must hold only the symbols tradable at each bar, which is how
+    `load_panel` stacks it. Ranking against illiquid names would produce an
+    ordering you cannot act on, and would shift every percentile as coins drift
+    in and out of the archive.
 
     **This MUTATES `frame` in place**, which is ugly and deliberate. On a wide
-    panel the frame is ~400MB, and the obvious spelling — mask into a new frame,
-    then rank the whole thing at once — holds three copies at the peak. That was
-    enough to get the process OOM-killed on a 2GB machine at the moment the
-    panel was finally assembled, after hours of work. Masking in place and
-    ranking one feature at a time keeps the peak at one copy plus one column.
-    The caller (`load_panel`) discards `frame` immediately afterwards.
+    panel the frame is hundreds of MB, and the obvious spelling — rank the whole
+    thing at once — holds a second copy at the peak. Extra copies were enough to
+    get the process OOM-killed on a 2GB machine at the moment the panel was
+    finally assembled, after hours of work. Ranking one feature at a time keeps
+    the peak at one copy plus one column. The caller (`load_panel`) discards
+    `frame` immediately afterwards.
     """
-    if screen is not None:
-        mask = screen.stack(future_stack=True)
-        mask.index.names = ["ts", "symbol"]
-        aligned = mask.reindex(frame.index).fillna(False)
-        frame.where(aligned, other=np.nan, inplace=True)
-        del aligned
-
     # Timestamps with too few live symbols cannot support a ranking. Computed
     # BEFORE ranking, because ranking overwrites the values it reads.
     live = frame.notna().any(axis=1).groupby(level="ts").sum()
@@ -319,7 +348,8 @@ def _cross_sectional_rank(frame: pd.DataFrame,
     return frame[frame.index.get_level_values("ts").isin(usable.index)]
 
 
-def _relative_label(log_open: pd.DataFrame, horizon: int) -> pd.Series:
+def _relative_label(price: pd.DataFrame, horizon: int,
+                    tradable: pd.DataFrame) -> pd.Series:
     """1 if the symbol's forward return beats the cross-sectional median.
 
     Balanced by construction: at every timestamp roughly half the universe is
@@ -328,8 +358,13 @@ def _relative_label(log_open: pd.DataFrame, horizon: int) -> pd.Series:
 
     The return runs open[t+1] -> open[t+1+horizon], matching the execution
     convention: you cannot trade at the close you are predicting from.
+
+    `tradable` applies at t and nowhere else: it picks whose returns form the
+    median. The forward price is deliberately unscreened (see `_mark_price`), so
+    a coin that leaves the top-N or delists inside the horizon still has a
+    label. NaN means not tradable at t, or a horizon running off the panel.
     """
-    fwd = log_open.shift(-(1 + horizon)) - log_open.shift(-1)
+    fwd = (price.shift(-(1 + horizon)) - price.shift(-1)).where(tradable)
     median = fwd.median(axis=1)
     relative = fwd.sub(median, axis=0)
 
@@ -337,7 +372,7 @@ def _relative_label(log_open: pd.DataFrame, horizon: int) -> pd.Series:
     y = y.where(relative.notna())
     stacked = y.stack(future_stack=True)
     stacked.index.names = ["ts", "symbol"]
-    return stacked.dropna()
+    return stacked
 
 
 # ---------------------------------------------------------------------------
@@ -375,21 +410,27 @@ def time_folds(times: pd.DatetimeIndex, cfg_split, horizon: int):
 
 
 def fit_predict_panel(panel: Panel, cfg, verbose: bool = True):
-    """Walk-forward P(outperforms) for every (ts, symbol) in a test fold."""
+    """Walk-forward P(outperforms) for every (ts, symbol) in a test fold.
+
+    Rows with an unknown label are predicted but neither trained on nor scored.
+    In each report `train` counts labelled training rows, `test` the rows
+    predicted, and `scored` the labelled ones the AUC rests on.
+    """
     from nullres.models.classifier import make_model
     from sklearn.metrics import roc_auc_score
 
     X, y = panel.features, panel.y
     ts_level = X.index.get_level_values("ts")
+    known = y.notna().to_numpy()
     proba = pd.Series(np.nan, index=X.index, dtype="float64")
     reports = []
 
     for k, (train_times, test_times) in enumerate(
         time_folds(panel.times, cfg.split, panel.horizon), start=1
     ):
-        train_mask = ts_level.isin(train_times)
+        train_mask = ts_level.isin(train_times) & known
         test_mask = ts_level.isin(test_times)
-        if train_mask.sum() < 500 or test_mask.sum() < 100:
+        if train_mask.sum() < 500 or not test_mask.any():
             continue
 
         model = make_model(cfg.model)
@@ -397,10 +438,16 @@ def fit_predict_panel(panel: Panel, cfg, verbose: bool = True):
         p = model.predict_proba(X[test_mask])[:, 1]
         proba[test_mask] = p
 
-        y_test = y[test_mask].astype(int)
-        auc = roc_auc_score(y_test, p) if y_test.nunique() == 2 else float("nan")
+        # Too few labels makes the AUC meaningless, not the predictions. How
+        # many labels a test fold ends up with is only known afterwards, so it
+        # may decide what gets scored but never what gets predicted.
+        scored = known[test_mask]
+        y_test = y[test_mask][scored].astype(int)
+        auc = (roc_auc_score(y_test, p[scored])
+               if len(y_test) >= 100 and y_test.nunique() == 2 else float("nan"))
         reports.append({"fold": k, "train": int(train_mask.sum()),
-                        "test": int(test_mask.sum()), "auc": float(auc),
+                        "test": int(test_mask.sum()),
+                        "scored": int(scored.sum()), "auc": float(auc),
                         "test_from": str(test_times[0])[:10],
                         "test_to": str(test_times[-1])[:10]})
         if verbose:
@@ -478,8 +525,11 @@ def panel_positions(proba: pd.Series, panel: Panel, top_k: int = 3,
     # Pass 2: hold that book until the next rebalance, then apply the liveness
     # mask and renormalise. A delisted symbol cannot be held, so it is forced
     # flat rather than silently carried in an instrument that stopped existing.
+    # Liveness is `tradable`, not "has a next return": the latter exits a dying
+    # coin before its last bars, which nobody could have known were its last.
     held = target[(np.arange(n) // rebalance) * rebalance]
-    alive = panel.ret_next.reindex(index=panel.times, columns=cols).notna()
+    alive = panel.tradable.reindex(index=panel.times, columns=cols,
+                                   fill_value=False)
     weights = held * alive.to_numpy()
     return pd.DataFrame(_neutralise_rows(weights, allow_short),
                         index=panel.times, columns=cols)
@@ -596,7 +646,7 @@ def benchmarks(panel: Panel, cost_cfg, oos_times: pd.DatetimeIndex | None = None
     must beat, not a strategy.
     """
     cols = panel.ret_next.columns
-    alive = panel.ret_next.notna()
+    alive = panel.tradable
 
     def mask(pos: pd.DataFrame) -> pd.DataFrame:
         if oos_times is None:

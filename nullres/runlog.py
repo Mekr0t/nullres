@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from datetime import datetime, timezone
@@ -34,6 +35,17 @@ RUNS_DIR = "runs"
 # Changing these does not make an experiment a different experiment, so they are
 # excluded from the fingerprint and from distance comparisons.
 COSMETIC = {"name", "out_dir", "cache_dir", "prior_trials"}
+
+# Command-line arguments that pick which DATA an experiment runs on. Like the
+# `data.*` config keys, a change here is a new experiment, not a near miss.
+DATA_ARGS = {"universe", "symbols", "top_n"}
+
+# `robust`'s transfer arguments change the battery, not the thing being tested,
+# so they count as separate trials but do not hide a killed config.
+BATTERY_ARGS = {"transfer_symbols", "transfer_start"}
+
+# What xsec wrote before it recorded its arguments.
+_LEGACY_XSEC = re.compile(r"(\d+) symbols, top_n=(\d+|None)")
 
 
 @dataclass
@@ -62,6 +74,10 @@ class RunRecord:
     # because the dataclass default filled the hole. `unrecorded_variants`
     # counts these so the gap can be reported rather than absorbed.
     variants: int | None = None
+    # Experiment parameters that came from the command line or the API rather
+    # than the config file, non-default ones only. None means the record
+    # predates the field; see `record_args`.
+    args: dict[str, Any] | None = None
 
     @property
     def short_id(self) -> str:
@@ -94,20 +110,72 @@ def _significant(flat: dict[str, Any]) -> dict[str, Any]:
             if k.rsplit(".", 1)[-1] not in COSMETIC}
 
 
-def config_hash(cfg: Any) -> str:
-    """Stable fingerprint of everything that makes this a distinct experiment."""
-    payload = json.dumps(_significant(flatten_config(cfg)), sort_keys=True, default=str)
+def _with_args(cfg: Any, args: dict[str, Any] | None) -> dict[str, Any]:
+    flat = _significant(flatten_config(cfg))
+    flat.update({f"args.{k}": v for k, v in (args or {}).items()})
+    return flat
+
+
+def config_hash(cfg: Any, args: dict[str, Any] | None = None) -> str:
+    """Stable fingerprint of everything that makes this a distinct experiment.
+
+    `args` holds only the parameters that differ from their defaults, so a
+    default run hashes exactly as it did before arguments were fingerprinted.
+    """
+    payload = json.dumps(_with_args(cfg, args), sort_keys=True, default=str)
     return hashlib.sha256(payload.encode()).hexdigest()[:12]
 
 
-def config_distance(a: Any, b: Any) -> tuple[int, list[str]]:
+def record_args(record: RunRecord) -> dict[str, Any]:
+    """The record's arguments, reconstructed for records that predate them.
+
+    Derived at read time because the ledger is append-only. Two assumptions,
+    neither of which the old records can prove on their own:
+
+    * Every legacy `xsec` record covering more than the 11 default symbols used
+      `--universe 2021-12`. It is the only wide universe in the documents and in
+      `scripts/reproduce_all.py`, and its captured output shows 136 symbols of
+      which the noted 123 ever pass the top-40 screen. `top_k` and `rebalance`
+      were left at their defaults (the variant counts confirm the k sweep).
+    * Every legacy `robust` record on `btc_4h_deriv` used
+      `--transfer-start 2021-12`, the documented command for both ML strategies.
+
+    Legacy `sweep` and `ablate` records all used the default strategy and group.
+    """
+    if record.args is not None:
+        return record.args
+    if record.command == "xsec":
+        match = _LEGACY_XSEC.fullmatch(record.notes)
+        if match:
+            out: dict[str, Any] = {}
+            if int(match[1]) > 11:
+                out["universe"] = "2021-12"
+            if match[2] != "None":
+                out["top_n"] = int(match[2])
+            return out
+    if record.command == "robust" and record.config_name == "btc_4h_deriv":
+        return {"transfer_start": "2021-12"}
+    return {}
+
+
+def fingerprint(record: RunRecord) -> str:
+    """`record.config_hash`, corrected for arguments it was written without."""
+    if record.args is None:
+        derived = record_args(record)
+        if derived:
+            return config_hash(record.config, derived)
+    return record.config_hash
+
+
+def config_distance(a: Any, b: Any, a_args: dict[str, Any] | None = None,
+                    b_args: dict[str, Any] | None = None) -> tuple[int, list[str]]:
     """How many meaningful parameters differ, and which.
 
     Used to answer "is this config a near-miss of something already killed".
     A distance of 0 means you are re-running an identical experiment; 1-3 means
     you are tuning around one that may already be dead.
     """
-    fa, fb = _significant(flatten_config(a)), _significant(flatten_config(b))
+    fa, fb = _with_args(a, a_args), _with_args(b, b_args)
     keys = set(fa) | set(fb)
     differing = sorted(k for k in keys if str(fa.get(k)) != str(fb.get(k)))
     return len(differing), differing
@@ -187,7 +255,7 @@ def count_trials(runs: list[RunRecord], prior: int = 0,
         # verifying your instrument made every real result deflate harder.
         if str(record.config.get("data.source", "")) == "synthetic":
             continue
-        key = (record.config_hash, record.command)
+        key = (fingerprint(record), record.command)
         declared = 1 if record.variants is None else max(record.variants, 1)
         seen[key] = max(seen.get(key, 0), declared)
     return prior + sum(seen.values())
@@ -205,12 +273,13 @@ def unrecorded_variants(runs: list[RunRecord]) -> int:
 
 def record_run(cfg: Any, command: str, metrics: dict[str, Any] | None = None,
                verdict: str | None = None, notes: str = "", variants: int = 1,
-               runs_dir: str = RUNS_DIR, repo: Path | None = None) -> RunRecord:
+               runs_dir: str = RUNS_DIR, repo: Path | None = None,
+               args: dict[str, Any] | None = None) -> RunRecord:
     """Append one record. Never overwrites: the log is a ledger, not a cache."""
     repo = repo or Path.cwd()
     now = datetime.now(timezone.utc)
     sha, dirty = _git_state(repo)
-    chash = config_hash(cfg)
+    chash = config_hash(cfg, args)
 
     # Deterministic id from (config, command, time) so two runs never collide.
     seed = f"{chash}|{command}|{now.isoformat()}"
@@ -229,6 +298,7 @@ def record_run(cfg: Any, command: str, metrics: dict[str, Any] | None = None,
         verdict=verdict,
         notes=notes,
         variants=max(int(variants), 1),      # always written; never left unset
+        args=dict(args or {}),               # likewise: {} means "all default"
     )
 
     out = Path(runs_dir)
@@ -251,7 +321,9 @@ def load_runs(runs_dir: str = RUNS_DIR) -> list[RunRecord]:
 
 
 def find_similar(cfg: Any, runs: list[RunRecord], max_distance: int = 3,
-                 verdict: str | None = "KILLED") -> list[tuple[int, list[str], RunRecord]]:
+                 verdict: str | None = "KILLED",
+                 args: dict[str, Any] | None = None
+                 ) -> list[tuple[int, list[str], RunRecord]]:
     """Past runs whose config is within `max_distance` parameters of this one.
 
     This is the reason the machine layer exists. Nobody re-reads a 294-line
@@ -265,13 +337,20 @@ def find_similar(cfg: Any, runs: list[RunRecord], max_distance: int = 3,
     killed a rule on BTC is not evidence about SOL. Runs whose data differs are
     therefore not near-misses at all, no matter how close the rest looks. The
     warning has to stay rare or it gets ignored, which costs more than it saves.
+    A different universe or `top_n` is different data in the same sense.
     """
+    data_args = {f"args.{k}" for k in DATA_ARGS}
+
+    def tested(values: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in values.items() if k not in BATTERY_ARGS}
+
     hits = []
     for record in runs:
         if verdict and record.verdict != verdict:
             continue
-        distance, differing = config_distance(cfg, record.config)
-        if any(k.startswith("data.") for k in differing):
+        distance, differing = config_distance(
+            cfg, record.config, tested(args or {}), tested(record_args(record)))
+        if any(k.startswith("data.") or k in data_args for k in differing):
             continue
         if distance <= max_distance:
             hits.append((distance, differing, record))

@@ -417,8 +417,8 @@ def format_ledger(view: LedgerView) -> str:
     lines.append(f"\n  {view.n_total} runs over {view.n_configs} distinct "
                  f"configs — {view.killed} KILLED, {view.survived} SURVIVED, "
                  f"{view.inconclusive} INCONCLUSIVE")
-    lines.append(f"  {view.n_trials} distinct trials (re-running the same config "
-                 f"and command is one look, not two)")
+    lines.append(f"  {view.n_trials} distinct trials (re-running the same config, "
+                 f"arguments and command is one look, not two)")
     if view.unrecorded_variants:
         lines.append(f"  {view.unrecorded_variants} record(s) predate variant "
                      f"recording and count as 1 each — the real total is higher")

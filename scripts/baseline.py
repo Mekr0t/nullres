@@ -206,7 +206,9 @@ def stats(eq, ppy):
     return dict(
         total=eq.iloc[-1] / eq.iloc[0] - 1,
         sharpe=r.mean() / r.std() * np.sqrt(ppy),
-        maxdd=(eq / eq.cummax() - 1).min(),
+        # Floored at the starting capital of 1.0: the series begins after the
+        # first bar, so an opening loss would otherwise be its own peak.
+        maxdd=(eq / eq.cummax().clip(lower=1.0) - 1).min(),
     )
 
 # =============================================================================

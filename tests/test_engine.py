@@ -296,3 +296,38 @@ def test_restrict_leaves_a_fully_traded_result_alone():
     result = backtest(bars, pos, NO_COST)
     everything = pd.Series(True, index=bars.index)
     assert np.allclose(restrict(result, everything).returns, result.returns)
+
+
+# ---------------------------------------------------------------------------
+# Drawdown is measured from the starting capital
+# ---------------------------------------------------------------------------
+
+def _result_with_returns(levels):
+    """A result whose equity, recorded after each bar, is exactly `levels`."""
+    from nullres.backtest.engine import BacktestResult
+
+    idx = pd.date_range("2021-01-01", periods=len(levels), freq="h")
+    equity = pd.Series(levels, index=idx, dtype=float)
+    returns = np.log(equity).diff().fillna(np.log(equity.iloc[0]))
+    zero = pd.Series(0.0, index=idx)
+    return BacktestResult(equity=equity, returns=returns, gross=returns,
+                          cost=zero, position=zero, turnover=zero)
+
+
+def test_a_loss_on_the_first_bar_is_a_drawdown():
+    """0.90 is 10% under the 1.0 the account started with, not a new peak."""
+    from nullres.backtest.metrics import summarize
+
+    metrics = summarize(_result_with_returns([0.90, 0.95, 1.00]), 8_760)
+    assert metrics["max_dd"] == pytest.approx(-0.10)
+    assert metrics["calmar"] == pytest.approx(metrics["cagr"] / 0.10)
+
+
+def test_the_first_masked_bar_can_draw_down():
+    """`restrict` rebases to 1.0, so the same floor applies inside a window."""
+    from nullres.backtest.metrics import summarize
+
+    result = _result_with_returns([2.0, 1.8, 1.9, 2.0])
+    mask = pd.Series([False, True, True, True], index=result.equity.index)
+    metrics = summarize(result, 8_760, mask=mask)
+    assert metrics["max_dd"] == pytest.approx(-0.10)

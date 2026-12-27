@@ -63,10 +63,6 @@ def _configure_logging(level: int = logging.INFO) -> None:
         logger.addHandler(handler)
 
 
-# Default counterparties for `robust`'s cross-symbol transfer test.
-TRANSFER_SYMBOLS = ("ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT")
-
-
 def _split_symbols(raw: str | None) -> list[str]:
     return [s.strip() for s in (raw or "").split(",") if s.strip()]
 
@@ -95,7 +91,9 @@ def cmd_budget(cfg, args) -> int:
 
 
 def cmd_run(cfg, args) -> int:
-    print(report.run_header(cfg, api.killed_warning(cfg)))
+    # Same arguments `api.run` fingerprints, or the warning describes another run.
+    changed = {"ablate": args.ablate} if args.ablate else None
+    print(report.run_header(cfg, api.killed_warning(cfg, changed)))
     result = api.run(cfg, n_trials=args.trials, ablate=args.ablate)
     print(report.run_body(result))
 
@@ -126,7 +124,7 @@ def cmd_sweep(cfg, args) -> int:
 
 def cmd_robust(cfg, args) -> int:
     """Try three times to kill a strategy that looked good once."""
-    symbols = _split_symbols(args.symbols) or list(TRANSFER_SYMBOLS)
+    symbols = _split_symbols(args.symbols) or list(api.TRANSFER_SYMBOLS)
     print(report.robust_header(cfg, args.strategy, api.killed_warning(cfg)))
     result = api.robust(cfg, args.strategy, symbols,
                         transfer_start=args.transfer_start)
@@ -154,11 +152,13 @@ def cmd_xsec(cfg, args) -> int:
     # `load_panel` runs — that call is the slowest thing in the repo, and a
     # banner that arrives after it is a banner nobody reads. Enumeration is
     # cached, so paying for it here costs nothing on a re-run.
-    symbols, hardcoded = api.resolve_universe(
-        cfg, _split_symbols(args.symbols) or None, args.universe)
-    print(report.xsec_header(cfg, len(symbols), args.universe))
+    explicit = _split_symbols(args.symbols) or None
+    # --symbols wins over --universe, so the month then describes nothing.
+    month = None if explicit else args.universe
+    symbols, hardcoded = api.resolve_universe(cfg, explicit, month)
+    print(report.xsec_header(cfg, len(symbols), month))
 
-    result = api.xsec(cfg, symbols=symbols, universe_month=args.universe,
+    result = api.xsec(cfg, symbols=symbols, universe_month=month,
                       hardcoded=hardcoded, top_n=args.top_n, top_k=args.top_k,
                       rebalance=args.rebalance, verify=args.verify,
                       n_trials=args.trials)
@@ -289,7 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="which strategy to try to falsify [ml_meta]")
     robust.add_argument("--symbols", default=None, metavar="A,B,C",
                         help=f"symbols for the cross-symbol transfer test "
-                             f"(default: {','.join(TRANSFER_SYMBOLS)})")
+                             f"(default: {','.join(api.TRANSFER_SYMBOLS)})")
     robust.add_argument("--transfer-start", default=None, metavar="YYYY-MM",
                         help="force a common start date across symbols, so the "
                              "test compares assets and not eras")
