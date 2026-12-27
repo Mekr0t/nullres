@@ -121,6 +121,54 @@ time and the model cannot reliably tell the good calls from the bad. But it is
 the right shape for the problem, and it is where to attach a better primary
 signal.
 
+### Cross-sectional rules: `momentum` and `carry`
+
+No model. Each rule scores every coin in the panel, buys the ten highest scores
+and shorts the ten lowest, equal weight, and resets the book once a week.
+
+| rule | score at the close of `t` | the bet |
+|---|---|---|
+| `momentum` | log return over 30 days, ending one day ago | recent winners keep outperforming |
+| `carry` | minus the funding settled per day over the last 7 days | whoever pays to stay in is on the crowded side |
+
+`strategies/cross.py` holds the definitions and why each might fail. Many perps
+sit at exactly the default funding rate for weeks, so equal scores are common:
+the coin with the higher trailing dollar volume gets the place, on both sides,
+because it is cheaper to trade. The report says how often that decided.
+
+```bash
+python -m nullres xrule -c configs/xrule_4h.toml --rule momentum
+```
+
+`xrule` runs one rule through a battery that was fixed on 2026-12-27, before
+anyone had seen a result. Every book pays fees, slippage, impact and funding,
+can be liquidated, and is measured on the window `xsec` measures its model on.
+
+| test | what it asks |
+|---|---|
+| neighbourhood | three settings of the rule x 5, 10 and 15 coins per side |
+| rebalance phase | the same book on a schedule shifted by 0, 6, ... 36 bars: is it the rule or the weekday? |
+| costs | flat slippage and impact both doubled |
+| concentration | the three coins that earned the most removed |
+| bootstrap | 42-bar blocks of the net returns, 2,000 resamples |
+| calendar years | one good year or several? |
+
+The verdict is mechanical:
+
+- **KILLED** if the primary book is liquidated, or its net Sharpe or the median
+  Sharpe of the nine neighbourhood cells is not above zero.
+- **SURVIVED** only if all of these hold as well: deflated Sharpe above zero at
+  the ledger's trial count; 5th bootstrap percentile above zero; median Sharpe
+  over the seven phases above zero, with at least six of them positive; Sharpe
+  above zero with doubled slippage and without the top three coins; at least two
+  years with a gain and at most one with a loss.
+- **INCONCLUSIVE** otherwise, with the conditions that failed.
+
+Surviving means one thing: the rule is worth the 2026 holdout, and after that
+paper trading. `xrule` refuses to read past 2025-12 without `--holdout`, because
+data can only be unseen once. The ledger counts nine trials per rule. The other
+runs are stress tests of the same hypothesis, not further chances to find one.
+
 ---
 
 ## Where to look next

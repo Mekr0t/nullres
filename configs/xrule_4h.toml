@@ -1,0 +1,49 @@
+# Rule-based long/short books on the December-2021 perpetual universe.
+#
+# PRE-REGISTERED on 2026-12-27, before anyone had seen a result. Fixed that day:
+# this file, the two rules and their settings (nullres/strategies/cross.py), and
+# the book, the battery and the verdict (nullres/rulebattery.py). A rule changed
+# after its result is known is no longer tested by it. If something here has to
+# change, that is a new experiment and the ledger will count it as one.
+#
+#     python -m nullres xrule --config configs/xrule_4h.toml --rule momentum
+#     python -m nullres xrule --config configs/xrule_4h.toml --rule carry
+
+name = "xrule_4h"
+out_dir = "reports"
+prior_trials = 0              # see configs/xsec_4h.toml
+
+[data]
+symbol = "BTCUSDT"            # not read: the panel comes from --universe
+interval = "4h"
+start = "2021-12"             # as in xsec_4h, so that the test window is the same
+end = "2025-12"               # 2026 is the holdout. xrule refuses to go further
+                              # without --holdout, because it is new only once
+cache_dir = "data"
+source = "binance"
+funding = true                # charged on every position, and carry's only input
+metrics = false               # no rule reads open interest
+
+# There is no model and no label. The horizon and the folds are here because they
+# define the out-of-sample window, which has to be the one the published
+# benchmarks and the machine-learning panel were measured on.
+[label]
+horizon = 42
+
+[split]
+scheme = "expanding"
+n_folds = 5
+min_train = 2000
+embargo = 42
+
+[cost]
+fee_bps = 5.0
+slippage_bps = 3.0            # flat part, the half-spread
+impact_coef = 1.0             # on, unlike in xsec_4h: these books trade thin alts,
+                              # where a flat 3bps is fiction. 1 is the usual
+                              # estimate in the literature, not a fit to our data
+capital_usd = 100000.0        # an account this size; impact grows with its root
+
+[margin]
+enabled = true
+maintenance_rate = 0.025

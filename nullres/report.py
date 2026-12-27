@@ -18,10 +18,11 @@ import numpy as np
 import pandas as pd
 
 from nullres.backtest.metrics import format_table
+from nullres.rulebattery import MAX_COST_MULTIPLE
 from nullres.results import (
     AblationResult, AuditResult, BudgetResult, FeatureImportanceResult,
     FetchResult, LedgerView, PanelVerification, RobustnessResult, RunResult,
-    SweepResult, XsecResult,
+    SweepResult, XruleResult, XsecResult,
 )
 
 WIDTH = 78
@@ -731,6 +732,123 @@ def format_xsec(result: XsecResult) -> str:
                         result.universe_month) + "\n" + xsec_body(result))
 
 
+# ---------------------------------------------------------------------------
+# xrule
+# ---------------------------------------------------------------------------
+
+def xrule_header(cfg, rule: str | None, universe_month: str, top_n: int,
+                 holdout: bool = False, killed_warning: str = "") -> str:
+    """Which rule, on what, printable before the panel loads."""
+    lines = _banner(f"CROSS-SECTIONAL RULE: {rule}, {cfg.data.interval} "
+                    f"{cfg.data.start}..{cfg.data.end}")
+    lines.append(f"universe as of {universe_month}, top {top_n} by trailing "
+                 f"volume, cost {_per_side(cfg.cost)}")
+    if holdout:
+        lines.append("HOLDOUT RUN. These months can only be new once.")
+    lines += _warning_block(killed_warning)
+    return "\n".join(lines)
+
+
+def xrule_body(result: XruleResult) -> str:
+    """The primary book, every stress test, and the verdict with its values."""
+    r, cfg = result, result.cfg
+    measured = r.window.index[r.window]
+    lines = ["", f"{len(r.panel.symbols)} symbols, {len(r.panel.delisted)} of them "
+                 f"delisted before the sample ended",
+             str(r.survivorship),
+             f"out-of-sample window: {measured[0]:%Y-%m-%d} .. "
+             f"{measured[-1]:%Y-%m-%d} ({len(measured):,} bars)",
+             f"primary: {_setting(r.params)}, {r.top_k} long / {r.top_k} short, "
+             f"rebalanced every {r.rebalance} bars",
+             f"ties: in {r.tie_share:.0%} of {r.n_rebalances} rebalances equal "
+             f"scores straddled the cut-off and volume decided"]
+
+    lines += _banner("RESULTS")
+    books = {"primary": r.primary, **r.benchmarks}
+    lines.append(format_table(books))
+    lines += _impact_block(cfg.cost, books)
+
+    lines += ["", "Where the primary's return came from (share of starting capital):"]
+    lines += [f"  {name.replace('_', ' '):<18}{value:>9.1%}"
+              for name, value in r.sources.items()
+              if name != "liquidation" or value]
+    lines.append(f"  {'total':<18}{sum(r.sources.values()):>9.1%}")
+    if r.market is not None:
+        lines.append(f"Against BTC, per bar: beta {r.market['beta']:.2f}, "
+                     f"correlation {r.market['correlation']:.2f}")
+
+    settings = [c for c in r.grid.columns if c in r.params]
+    grid = [(f"{_setting({c: row[c] for c in settings})}, k={row['top_k']:.0f}", row)
+            for _, row in r.grid.iterrows()]
+    lines += _stress("neighbourhood", grid)
+    lines += _stress("rebalance phase", [(f"{row['offset']:.0f} bars later", row)
+                                         for _, row in r.phases.iterrows()])
+    lines += _stress("stress", [
+        ("slippage and impact doubled", r.doubled_costs),
+        (f"without {', '.join(r.top_coins.index)}", r.without_top)])
+    lines += [f"  Break-even at {r.breakeven_multiple:.1f}x of all trading costs "
+              f"(the search stops at {MAX_COST_MULTIPLE:.0f}x).",
+              "  The removed coins are the largest contributors in hindsight. Their "
+              "places in the", "  top N are not refilled."]
+
+    lines += _section("per year")
+    lines += [f"  {row['period']:<38}{row['total_return']:>10.1%}"
+              f"{row['sharpe']:>9.2f}{_dead_year(row)}"
+              for _, row in r.years.iterrows()]
+    lines += _section("bootstrap")
+    lines.append(f"  Sharpe {r.primary['sharpe']:.2f}, 90% interval "
+                 f"{r.bootstrap['p5']:.2f} .. {r.bootstrap['p95']:.2f}, "
+                 f"P(Sharpe <= 0) = {r.bootstrap['p_not_positive']:.1%}")
+
+    lines += _banner(f"VERDICT: {r.verdict}")
+    for c in r.conditions:
+        mark = "ok  " if c.passed else "KILL" if c.kills else "FAIL"
+        lines.append(f"  {mark}  {c.name:<38}{_value(c.value):>8}   "
+                     f"needs {c.needs}")
+    lines += ["", f"Deflated at {r.n_trials:,} variants across the run ledger."]
+    if r.trials_caveat:
+        lines.append(r.trials_caveat)
+    lines.append({
+        "KILLED": "The rule does not pay on its own terms. Write down why.",
+        "SURVIVED": "Survived means one thing: worth the 2026 holdout, then paper "
+                    "trading.\nIt is not a reason to trade.",
+    }.get(r.verdict, "Not dead and not shown to work. Failed: "
+                     + ", ".join(c.name for c in r.failed) + "."))
+    lines += ledger_line(r.record)
+    return "\n".join(lines)
+
+
+def _setting(params: dict) -> str:
+    return ", ".join(f"{k.replace('_', ' ')} {v:g}" for k, v in params.items())
+
+
+def _value(value) -> str:
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    return f"{value:d}" if isinstance(value, int) else f"{value:.2f}"
+
+
+def _section(title: str) -> list[str]:
+    return ["", f"--- {title} " + "-" * (WIDTH - 5 - len(title))]
+
+
+def _stress(title: str, rows: list[tuple]) -> list[str]:
+    lines = _section(title)
+    lines.append(f"  {'':<38}{'total':>10}{'sharpe':>9}{'max dd':>9}")
+    for name, m in rows:
+        dead = "" if pd.isna(m["liquidated"]) else "  LIQUIDATED"
+        lines.append(f"  {name:<38}{m['total_return']:>10.1%}{m['sharpe']:>9.2f}"
+                     f"{m['max_dd']:>9.1%}{dead}")
+    return lines
+
+
+def format_xrule(result: XruleResult) -> str:
+    """The complete `nullres xrule` report."""
+    return (xrule_header(result.cfg, result.rule, result.universe_month,
+                         result.top_n, result.holdout, result.killed_warning)
+            + "\n" + xrule_body(result))
+
+
 __all__ = [
     "ledger_line",
     "run_header", "run_body", "format_run",
@@ -741,5 +859,6 @@ __all__ = [
     "ablate_header", "ablate_body", "format_ablate",
     "features_header", "features_body", "format_features",
     "xsec_header", "xsec_body", "format_xsec", "format_verification",
+    "xrule_header", "xrule_body", "format_xrule",
     "format_fetch", "format_ledger",
 ]

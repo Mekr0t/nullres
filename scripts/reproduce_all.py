@@ -129,6 +129,16 @@ STEPS: list[tuple[str, str, list[str], int]] = [
      ["xsec", "-c", "configs/xsec_4h.toml", "--universe", "2021-12",
       "--top-n", "40", "--set", "data.metrics=false", "--verify"], 25),
 
+    # --- rule-based cross-section, no model ---------------------------------
+    # Needs the same cached klines and funding as `xsec-wide-37`. Estimates, not
+    # yet measured on the real panel.
+    ("xrule-momentum", "pre-registered battery, 30-day momentum",
+     ["xrule", "-c", "configs/xrule_4h.toml", "--rule", "momentum",
+      "--universe", "2021-12", "--top-n", "40"], 2),
+    ("xrule-carry", "pre-registered battery, 7-day funding carry",
+     ["xrule", "-c", "configs/xrule_4h.toml", "--rule", "carry",
+      "--universe", "2021-12", "--top-n", "40"], 2),
+
     # --- what the ledger now says ------------------------------------------
     ("log", "the ledger after all of the above", ["log", "--limit", "60"], 1),
 ]

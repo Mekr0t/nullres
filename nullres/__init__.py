@@ -45,6 +45,7 @@ from nullres.api import (
     run,
     sweep,
     verify_panel,
+    xrule,
     xsec,
 )
 from nullres.config import RunConfig, load_config
@@ -65,6 +66,7 @@ from nullres.results import (
     RobustnessResult,
     RunResult,
     SweepResult,
+    XruleResult,
     XsecResult,
 )
 
@@ -81,11 +83,12 @@ __all__ = [
     "load_config", "RunConfig",
     # commands
     "fetch", "ledger", "budget", "run", "audit", "sweep", "robust", "ablate",
-    "feature_importance", "xsec", "resolve_universe", "verify_panel",
+    "feature_importance", "xsec", "xrule", "resolve_universe", "verify_panel",
     "killed_warning",
     # results
     "RunResult", "AuditResult", "BudgetResult", "SweepResult",
     "RobustnessResult", "AblationResult", "PanelVerification", "XsecResult",
+    "XruleResult",
     "FeatureImportanceResult", "FetchResult", "LedgerView",
     # errors
     "NullresError", "ConfigError", "DataUnavailableError",

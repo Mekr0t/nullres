@@ -38,7 +38,7 @@ from nullres.pipeline import (
 from nullres.results import (
     AblationResult, AuditResult, BudgetResult, FeatureImportanceResult,
     FetchResult, LedgerView, PanelVerification, RobustnessResult, RunResult,
-    SweepResult, XsecResult,
+    SweepResult, XruleResult, XsecResult,
 )
 
 log = logging.getLogger(__name__)
@@ -56,6 +56,10 @@ TRANSFER_SYMBOLS = ("ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT")
 # prepended. 8bps is about right for BTC perps and fiction for thin alts —
 # which is exactly what a wide long/short book shorts.
 COST_LEVELS = (25.0, 50.0, 100.0)
+
+# The last month `xrule` may be developed on. Everything after it is the holdout,
+# and a holdout is worth something exactly once.
+LAST_RESEARCH_MONTH = "2025-12"
 
 # What the ledger keeps about each strategy or book.
 LEDGER_METRICS = ("total_return", "sharpe", "max_dd", "t_stat", "n_trades",
@@ -627,6 +631,110 @@ def _cost_sensitivity(cfg, panel, positions, ks, oos_mask, oos_times,
     return pd.DataFrame(rows)
 
 
+def xrule_args(rule: str, universe_month: str = "2021-12", top_n: int = 40,
+               holdout: bool = False) -> dict[str, Any]:
+    """The arguments `xrule` fingerprints a run with."""
+    return {"rule": rule, "universe": universe_month, "top_n": top_n,
+            **_changed(holdout=(holdout, False))}
+
+
+def _check_xrule(cfg: RunConfig, rule: str | None, holdout: bool,
+                 universe_month: str) -> None:
+    from nullres.strategies.cross import CROSS_RULES
+
+    if rule not in CROSS_RULES:
+        raise ConfigError(f"unknown rule {rule!r}; choose from {sorted(CROSS_RULES)}")
+    if not cfg.data.funding:
+        raise ConfigError("xrule charges funding on every position; "
+                          "set data.funding=true")
+    if cfg.data.metrics:
+        raise ConfigError("no rule reads open interest, and leaving it on would "
+                          "record a different experiment; set data.metrics=false")
+    if pd.Period(universe_month, freq="M") > pd.Period(cfg.data.start, freq="M"):
+        raise ConfigError(
+            f"--universe {universe_month} is later than data.start="
+            f"{cfg.data.start}: it would pick the coins knowing which ones were "
+            f"still trading then")
+    beyond = (pd.Period(cfg.data.end, freq="M")
+              > pd.Period(LAST_RESEARCH_MONTH, freq="M"))
+    if beyond and not holdout:
+        raise ConfigError(
+            f"data.end={cfg.data.end} reaches past {LAST_RESEARCH_MONTH} into the "
+            f"holdout. It can be looked at once, after a rule SURVIVED on the "
+            f"data before it. If that is what this is, pass --holdout.")
+    if holdout and not beyond:
+        raise ConfigError(f"--holdout with data.end={cfg.data.end}, which does "
+                          f"not reach past {LAST_RESEARCH_MONTH}")
+
+
+def xrule(cfg: RunConfig, rule: str | None = None,
+          universe_month: str = "2021-12", top_n: int = 40,
+          holdout: bool = False, record: bool = True,
+          verbose: bool = True) -> XruleResult:
+    """One rule-based long/short book through a pre-registered battery.
+
+    The book, the stress tests and the verdict are fixed in
+    `nullres.rulebattery` and deliberately not arguments here.
+
+    Args:
+        rule: a name from `strategies.cross.CROSS_RULES`.
+        universe_month: enumerate the universe from the archive as of this
+            month (YYYY-MM), including symbols that later died.
+        top_n: candidates per bar, by trailing dollar volume.
+        holdout: allow `data.end` past 2025-12. Recorded in the ledger.
+    """
+    from nullres import rulebattery
+    from nullres.crosssec import load_rule_panel
+
+    _check_xrule(cfg, rule, holdout, universe_month)
+    args = xrule_args(rule, universe_month, top_n, holdout)
+    warning = killed_warning(cfg, args)
+    symbols, hardcoded = resolve_universe(cfg, None, universe_month)
+    if verbose:
+        log.info("loading %d symbols", len(symbols))
+    panel = load_rule_panel(cfg, symbols, top_n=top_n, verbose=verbose)
+    survivorship = audit_mod.check_survivorship(
+        panel.symbols, panel.delisted, point_in_time=symbols, hardcoded=hardcoded)
+
+    n_trials = trials_so_far(cfg, extra=rulebattery.VARIANTS, command="xrule",
+                             args=args)
+    if verbose:
+        log.info("\nbattery")
+    measured = rulebattery.run_battery(panel, cfg, rule, n_trials, verbose=verbose)
+    result = XruleResult(
+        cfg=cfg, rule=rule, universe_month=universe_month, top_n=top_n,
+        holdout=holdout, panel=panel, survivorship=survivorship,
+        n_trials=n_trials, trials_caveat=trials_caveat(),
+        killed_warning=warning, **measured)
+    result.record = _record(
+        cfg, "xrule", verdict=result.verdict, variants=rulebattery.VARIANTS,
+        enabled=record, args=args, metrics=_xrule_metrics(result),
+        notes=f"rule={rule}; failed: "
+              + (", ".join(c.name for c in result.failed) or "nothing"))
+    return result
+
+
+def _xrule_metrics(r: XruleResult) -> dict[str, Any]:
+    return {
+        "rule": r.rule, "params": r.params, "top_k": r.top_k,
+        "rebalance": r.rebalance,
+        "n_symbols": len(r.panel.symbols), "n_delisted": len(r.panel.delisted),
+        "n_trials_used": r.n_trials,
+        "primary": _for_ledger(r.primary),
+        **{name: _for_ledger(m) for name, m in r.benchmarks.items()},
+        "doubled_costs": _for_ledger(r.doubled_costs),
+        "without_top_coins": _for_ledger(r.without_top),
+        "top_coins": list(r.top_coins.index),
+        "sources": r.sources, "market": r.market, "bootstrap": r.bootstrap,
+        "breakeven_multiple": r.breakeven_multiple,
+        "grid_sharpes": r.grid["sharpe"].tolist(),
+        "phase_sharpes": r.phases["sharpe"].tolist(),
+        "tie_share": r.tie_share,
+        "conditions": {c.name: {"value": c.value, "passed": bool(c.passed)}
+                       for c in r.conditions},
+    }
+
+
 def verify_panel(panel, cfg, proba, positions, mean_auc: float,
                  min_obs: int = 200,
                  nominal_weight: float | None = None) -> PanelVerification:
@@ -659,6 +767,7 @@ def verify_panel(panel, cfg, proba, positions, mean_auc: float,
 
 __all__ = [
     "fetch", "ledger", "budget", "run", "audit", "sweep", "robust", "ablate",
-    "feature_importance", "xsec", "resolve_universe", "verify_panel",
+    "feature_importance", "xsec", "xrule", "xrule_args", "resolve_universe",
+    "verify_panel",
     "killed_warning",
 ]

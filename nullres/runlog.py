@@ -38,7 +38,11 @@ COSMETIC = {"name", "out_dir", "cache_dir", "prior_trials"}
 
 # Command-line arguments that pick which DATA an experiment runs on. Like the
 # `data.*` config keys, a change here is a new experiment, not a near miss.
-DATA_ARGS = {"universe", "symbols", "top_n"}
+DATA_ARGS = {"universe", "symbols", "top_n", "holdout"}
+
+# Command-line arguments that pick WHAT is tested. That momentum died says
+# nothing about carry, or about a model on the same panel.
+STRATEGY_ARGS = {"rule"}
 
 # `robust`'s transfer arguments change the battery, not the thing being tested,
 # so they count as separate trials but do not hide a killed config.
@@ -350,9 +354,10 @@ def find_similar(cfg: Any, runs: list[RunRecord], max_distance: int = 3,
     killed a rule on BTC is not evidence about SOL. Runs whose data differs are
     therefore not near-misses at all, no matter how close the rest looks. The
     warning has to stay rare or it gets ignored, which costs more than it saves.
-    A different universe or `top_n` is different data in the same sense.
+    A different universe or `top_n` is different data in the same sense, and a
+    different cross-sectional rule is a different strategy.
     """
-    data_args = {f"args.{k}" for k in DATA_ARGS}
+    unrelated = {f"args.{k}" for k in DATA_ARGS | STRATEGY_ARGS}
 
     def tested(values: dict[str, Any]) -> dict[str, Any]:
         return {k: v for k, v in values.items() if k not in BATTERY_ARGS}
@@ -363,7 +368,7 @@ def find_similar(cfg: Any, runs: list[RunRecord], max_distance: int = 3,
             continue
         distance, differing = config_distance(
             cfg, record.config, tested(args or {}), tested(record_args(record)))
-        if any(k.startswith("data.") or k in data_args for k in differing):
+        if any(k.startswith("data.") or k in unrelated for k in differing):
             continue
         if distance <= max_distance:
             hits.append((distance, differing, record))

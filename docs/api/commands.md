@@ -13,6 +13,8 @@ One function per command. Each computes and returns a
         - sweep
         - ablate
         - xsec
+        - xrule
+        - xrule_args
         - feature_importance
         - fetch
         - ledger

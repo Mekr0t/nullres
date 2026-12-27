@@ -80,19 +80,28 @@ class Panel:
     # t. Only `cost.impact_coef` needs them. See `backtest.impact`.
     adv_usd: pd.DataFrame | None = None
     sigma_day: pd.DataFrame | None = None
+    # Only `load_rule_panel` fills these, and it leaves `features` and `y` empty.
+    # ts x symbol closes, NaN where nothing traded, and each symbol's settlements
+    # exactly as `load_funding` returns them.
+    closes: pd.DataFrame | None = None
+    settlements: dict[str, pd.DataFrame] | None = None
 
 
-def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
-               top_n: int | None = None, screen_window: int = 180) -> Panel:
-    """Load symbols, screen for liquidity, build features, stack into a panel.
+@dataclass
+class _Market:
+    """What both loaders need before any signal exists: bars and the screen."""
 
-    Args:
-        top_n: keep only the top-N symbols by TRAILING dollar volume at each
-            bar. Without this a wide universe ranks BTC against coins that
-            traded $50k a day, which is a ranking you could not act on.
-            Screening on full-sample volume instead would be lookahead — it
-            selects the coins that went on to matter.
-    """
+    bars: dict[str, pd.DataFrame]       # as archived, zero-volume bars included
+    live: dict[str, pd.DataFrame]       # only the bars in which something traded
+    delisted: dict[str, pd.Timestamp]
+    times: pd.DatetimeIndex
+    tradable: pd.DataFrame
+
+
+def _load_market(cfg, symbols: list[str] | None, top_n: int | None,
+                 screen_window: int, verbose: bool,
+                 progress: bool = False) -> _Market:
+    """Bars for every symbol and who was tradable when. No features, no signal."""
     symbols = symbols or UNIVERSE_2021_12
     d = cfg.data
 
@@ -100,7 +109,9 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
     # which is what lets the screen be computed before features are built.
     bars_by_symbol: dict[str, pd.DataFrame] = {}
     delisted: dict[str, pd.Timestamp] = {}
-    for symbol in symbols:
+    for done, symbol in enumerate(symbols, start=1):
+        if progress and (done % 10 == 0 or done == len(symbols)):
+            log.info("  bars %s/%d", f"{done:>4}", len(symbols))
         bars = load_binance(symbol, d.interval, d.start, d.end, d.cache_dir,
                             verbose=False, market="um", required=False)
         # Absent data only. A minimum on len(bars) would be a minimum on how
@@ -129,13 +140,10 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
     # a dead perp and to a halted one, because on the day you cannot tell which
     # of the two you are looking at.
     live = {s: b[b["volume"] > 0] for s, b in bars_by_symbol.items()}
-    log_open = pd.DataFrame(
-        {s: np.log(b["open"]) for s, b in live.items()}).reindex(times)
-    log_close = pd.DataFrame(
-        {s: np.log(b["close"]) for s, b in live.items()}).reindex(times)
 
     # What could be traded at each bar, from that bar and earlier ones only.
-    tradable = log_open.notna()
+    tradable = pd.DataFrame(
+        {s: b["open"] for s, b in live.items()}).reindex(times).notna()
     if top_n:
         from nullres.data.universe import liquidity_screen
 
@@ -158,8 +166,27 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
             )
         bars_by_symbol = {s: bars_by_symbol[s] for s in keep}
         live = {s: live[s] for s in keep}
-        log_open, log_close = log_open[keep], log_close[keep]
         tradable = tradable[keep] & screen[keep]
+
+    return _Market(bars=bars_by_symbol, live=live, delisted=delisted,
+                   times=times, tradable=tradable)
+
+
+def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
+               top_n: int | None = None, screen_window: int = 180) -> Panel:
+    """Load symbols, screen for liquidity, build features, stack into a panel.
+
+    Args:
+        top_n: keep only the top-N symbols by TRAILING dollar volume at each
+            bar. Without this a wide universe ranks BTC against coins that
+            traded $50k a day, which is a ranking you could not act on.
+            Screening on full-sample volume instead would be lookahead — it
+            selects the coins that went on to matter.
+    """
+    d = cfg.data
+    market = _load_market(cfg, symbols, top_n, screen_window, verbose)
+    bars_by_symbol, times = market.bars, market.times
+    delisted, tradable = market.delisted, market.tradable
 
     _guard_metrics_fetch(d, list(bars_by_symbol))
 
@@ -199,30 +226,8 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
                      f"{bars.index[0]:%Y-%m-%d}", f"{bars.index[-1]:%Y-%m-%d}",
                      "   DELISTED" if symbol in delisted else "")
 
-    # open[t+1] -> open[t+2], per symbol. Same convention as the single-asset
-    # engine: decided at close of t, filled at open of t+1.
-    # Masked by what was tradable at t, never by what was tradable afterwards.
-    price = _mark_price(log_open, log_close)
-    del log_open, log_close
-    ret_next = (price.shift(-2) - price.shift(-1)).where(tradable)
-
-    # The range of the holding bar, t+1. No bar, no range: the price stood still.
-    adverse_up, adverse_down = (
-        pd.DataFrame({s: b[side] / b["open"] - 1.0 for s, b in live.items()})
-        .reindex(times).shift(-1).fillna(0.0) for side in ("high", "low"))
-    del live
-
-    from nullres.backtest.impact import trailing_liquidity
-
-    # From every bar in the archive, not `live`: hours in which a thin coin did
-    # not trade at all belong in its average volume.
-    liquidity = {s: trailing_liquidity(b, d.bars_per_year / 365)
-                 for s, b in bars_by_symbol.items()}
-    adv_usd, sigma_day = (
-        pd.DataFrame({s: known[column] for s, known in liquidity.items()})
-        .reindex(times) for column in ("adv_usd", "sigma_day"))
-    del liquidity
-
+    price, measured = _market_frames(market, d)
+    del market
     funding = pd.DataFrame(funding_cols)
 
     # A wide panel is the memory peak of this whole repository: 123 symbols x
@@ -259,17 +264,83 @@ def load_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
     return Panel(
         features=ranked,
         y=y,
-        ret_next=ret_next,
         tradable=tradable,
         funding=funding,
         times=times,
         horizon=cfg.label.horizon,
         symbols=built,
         delisted={s: t for s, t in delisted.items() if s in built},
-        adverse_up=adverse_up,
-        adverse_down=adverse_down,
-        adv_usd=adv_usd,
-        sigma_day=sigma_day,
+        **measured,
+    )
+
+
+def _market_frames(market: _Market, data_cfg
+                   ) -> tuple[pd.DataFrame, dict[str, pd.DataFrame]]:
+    """The mark price, and the `Panel` fields that depend on the market alone."""
+    from nullres.backtest.impact import trailing_liquidity
+
+    live, times, tradable = market.live, market.times, market.tradable
+
+    # open[t+1] -> open[t+2], per symbol. Same convention as the single-asset
+    # engine: decided at close of t, filled at open of t+1.
+    # Masked by what was tradable at t, never by what was tradable afterwards.
+    log_open, log_close = (
+        pd.DataFrame({s: np.log(b[side]) for s, b in live.items()}).reindex(times)
+        for side in ("open", "close"))
+    price = _mark_price(log_open, log_close)
+    del log_open, log_close
+    ret_next = (price.shift(-2) - price.shift(-1)).where(tradable)
+
+    # The range of the holding bar, t+1. No bar, no range: the price stood still.
+    adverse_up, adverse_down = (
+        pd.DataFrame({s: b[side] / b["open"] - 1.0 for s, b in live.items()})
+        .reindex(times).shift(-1).fillna(0.0) for side in ("high", "low"))
+
+    # From every bar in the archive, not `live`: hours in which a thin coin did
+    # not trade at all belong in its average volume.
+    liquidity = {s: trailing_liquidity(b, data_cfg.bars_per_year / 365)
+                 for s, b in market.bars.items()}
+    adv_usd, sigma_day = (
+        pd.DataFrame({s: known[column] for s, known in liquidity.items()})
+        .reindex(times) for column in ("adv_usd", "sigma_day"))
+
+    return price, {"ret_next": ret_next, "adverse_up": adverse_up,
+                   "adverse_down": adverse_down, "adv_usd": adv_usd,
+                   "sigma_day": sigma_day}
+
+
+def load_rule_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
+                    top_n: int | None = None, screen_window: int = 180) -> Panel:
+    """`load_panel` without the model's half: no features and no label.
+
+    Same symbols, bars, screen, returns and liquidity, plus the closes and raw
+    settlements a rule is scored on. Never touches open-interest metrics.
+    """
+    market = _load_market(cfg, symbols, top_n, screen_window, verbose,
+                          progress=verbose)
+    settlements = {}
+    for done, (symbol, bars) in enumerate(market.bars.items(), start=1):
+        sym_cfg = _symbol_cfg(cfg.data, symbol)
+        sym_cfg.metrics = False
+        settlements[symbol] = load_auxiliary(sym_cfg, verbose=False, bars=bars)[0]
+        if verbose and (done % 10 == 0 or done == len(market.bars)):
+            log.info("  funding %s/%d", f"{done:>4}", len(market.bars))
+
+    _, measured = _market_frames(market, cfg.data)
+    return Panel(
+        features=pd.DataFrame(),
+        y=pd.Series(dtype="float64"),
+        tradable=market.tradable,
+        funding=pd.DataFrame({s: _settled_funding(f, market.times)
+                              for s, f in settlements.items()}),
+        times=market.times,
+        horizon=cfg.label.horizon,
+        symbols=list(market.bars),
+        delisted={s: t for s, t in market.delisted.items() if s in market.bars},
+        closes=pd.DataFrame({s: b["close"] for s, b in market.live.items()})
+        .reindex(market.times),
+        settlements={s: f for s, f in settlements.items() if f is not None},
+        **measured,
     )
 
 
@@ -511,7 +582,9 @@ def fit_predict_panel(panel: Panel, cfg, verbose: bool = True):
 # ---------------------------------------------------------------------------
 
 def panel_positions(proba: pd.Series, panel: Panel, top_k: int = 3,
-                    rebalance: int = 42, allow_short: bool = True) -> pd.DataFrame:
+                    rebalance: int = 42, allow_short: bool = True,
+                    offset: int = 0,
+                    tie_break: pd.DataFrame | None = None) -> pd.DataFrame:
     """Long the top-k ranked symbols, short the bottom-k. Dollar neutral.
 
     Weights are +1/k and -1/k so gross exposure is 2 and net is 0 — the book
@@ -529,7 +602,14 @@ def panel_positions(proba: pd.Series, panel: Panel, top_k: int = 3,
     book when it can no longer carry it (`[margin]` in the config).
 
     These are TARGETS. The engine trades to them when they change and on the
-    rebalance bars, so `backtest_panel` has to be given the same `rebalance`.
+    rebalance bars, so `backtest_panel` has to be given the same `rebalance`
+    and `offset`. `offset` delays the schedule by that many bars; the book is
+    empty until its first rebalance.
+
+    `tie_break` (ts x symbol) decides between EQUAL scores: the larger value is
+    preferred, on both sides. Without it such ties fall in whatever order the
+    sort leaves them. If one tie spans both sides the longs are chosen first, so
+    no symbol is ever on both.
 
     `rebalance` throttles turnover exactly as `min_hold` does in the
     single-asset engine. Reshuffling an 11-symbol book every bar is the
@@ -562,14 +642,20 @@ def panel_positions(proba: pd.Series, panel: Panel, top_k: int = 3,
     # when a bar has too few live symbols to rank, exactly as before.
     target = np.zeros((n, m), dtype="float64")
     current = np.zeros(m, dtype="float64")
-    for i in range(0, n, rebalance):
+    if tie_break is not None:
+        tie_break = tie_break.reindex(index=panel.times, columns=cols)
+    for i in range(offset, n, rebalance):
         row = wide.iloc[i].dropna()
         if len(row) >= 2 * top_k:
-            ranked = row.sort_values(ascending=False)
+            if tie_break is None:
+                ranked = row.sort_values(ascending=False).index
+                longs, shorts = ranked[:top_k], ranked[-top_k:]
+            else:
+                longs, shorts = _pick_sides(row, tie_break.iloc[i], top_k)
             current = np.zeros(m, dtype="float64")
-            current[[position_of[c] for c in ranked.index[:top_k]]] = 1.0 / top_k
+            current[[position_of[c] for c in longs]] = 1.0 / top_k
             if allow_short:
-                current[[position_of[c] for c in ranked.index[-top_k:]]] = -1.0 / top_k
+                current[[position_of[c] for c in shorts]] = -1.0 / top_k
         target[i] = current
 
     # Pass 2: hold that book until the next rebalance, then apply the liveness
@@ -577,12 +663,27 @@ def panel_positions(proba: pd.Series, panel: Panel, top_k: int = 3,
     # flat rather than silently carried in an instrument that stopped existing.
     # Liveness is `tradable`, not "has a next return": the latter exits a dying
     # coin before its last bars, which nobody could have known were its last.
-    held = target[(np.arange(n) // rebalance) * rebalance]
+    since = np.arange(n) - offset
+    held = target[np.maximum((since // rebalance) * rebalance + offset, 0)]
+    held[since < 0] = 0.0
     alive = panel.tradable.reindex(index=panel.times, columns=cols,
                                    fill_value=False)
     weights = held * alive.to_numpy()
     return pd.DataFrame(_neutralise_rows(weights, allow_short),
                         index=panel.times, columns=cols)
+
+
+def _pick_sides(row: pd.Series, preference: pd.Series,
+                top_k: int) -> tuple[pd.Index, pd.Index]:
+    """The top and bottom `top_k` of `row`, equal scores ordered by preference.
+
+    An unknown preference comes last. What is still tied keeps column order.
+    """
+    score = row.to_numpy()
+    prefer = -preference.reindex(row.index).fillna(-np.inf).to_numpy()
+    longs = np.lexsort((prefer, -score))[:top_k]
+    shorts = [j for j in np.lexsort((prefer, score)) if j not in longs][:top_k]
+    return row.index[longs], row.index[shorts]
 
 
 def _neutralise_rows(weights: np.ndarray, allow_short: bool = True) -> np.ndarray:
@@ -644,7 +745,8 @@ def _neutralise(weights: pd.Series, allow_short: bool = True) -> pd.Series:
 
 def backtest_panel(positions: pd.DataFrame, panel: Panel, cost_cfg,
                    charge_funding: bool = True, rebalance: int | None = None,
-                   margin: MarginConfig | None = None):
+                   margin: MarginConfig | None = None, offset: int = 0,
+                   detail: bool = False):
     """Run a book of target weights through the shared engine.
 
     Args:
@@ -652,6 +754,8 @@ def backtest_panel(positions: pd.DataFrame, panel: Panel, cost_cfg,
             the panel exactly as `panel_positions` counts it. On those bars the
             book is traded back to its targets even if they did not change. None
             means it trades only when a target changes and drifts in between.
+        offset: the delay of that schedule, also as in `panel_positions`.
+        detail: keep the P&L of every symbol on every bar, see `simulate`.
 
     `position` in the result is gross exposure.
     """
@@ -675,7 +779,8 @@ def backtest_panel(positions: pd.DataFrame, panel: Panel, cost_cfg,
 
     scheduled = None
     if rebalance:
-        scheduled = panel.times.get_indexer(positions.index) % rebalance == 0
+        since = panel.times.get_indexer(positions.index) - offset
+        scheduled = since % rebalance == 0
 
     return simulate(
         positions.index,
@@ -689,6 +794,7 @@ def backtest_panel(positions: pd.DataFrame, panel: Panel, cost_cfg,
         adverse_down=on_book(panel.adverse_down),
         rebalance=scheduled,
         impact=impact,
+        detail=detail,
     )
 
 

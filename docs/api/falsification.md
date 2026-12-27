@@ -14,6 +14,10 @@ The machinery that tries to disprove a result rather than produce one.
 
 ::: nullres.crosssec
 
+## Rule battery
+
+::: nullres.rulebattery
+
 ## Panel controls
 
 ::: nullres.panelaudit

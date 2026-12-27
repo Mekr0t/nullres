@@ -166,6 +166,17 @@ def cmd_xsec(cfg, args) -> int:
     return 0
 
 
+def cmd_xrule(cfg, args) -> int:
+    """One pre-registered cross-sectional rule against its battery."""
+    known = api.xrule_args(args.rule, args.universe, args.top_n, args.holdout)
+    print(report.xrule_header(cfg, args.rule, args.universe, args.top_n,
+                              args.holdout, api.killed_warning(cfg, known)))
+    result = api.xrule(cfg, args.rule, universe_month=args.universe,
+                       top_n=args.top_n, holdout=args.holdout)
+    print(report.xrule_body(result))
+    return 0
+
+
 COMMANDS = {
     "fetch": cmd_fetch,
     "log": cmd_log,
@@ -176,6 +187,7 @@ COMMANDS = {
     "robust": cmd_robust,
     "ablate": cmd_ablate,
     "xsec": cmd_xsec,
+    "xrule": cmd_xrule,
     "features": cmd_features,
 }
 
@@ -198,6 +210,7 @@ COMMAND_HELP = {
     "features": "permutation importance, out of sample",
     "ablate": "matched-sample A/B on AUC for one feature group",
     "xsec": "cross-sectional long/short on a panel of symbols",
+    "xrule": "one long/short rule, no model, against a fixed battery and verdict",
     "robust": "three attempts to falsify a strategy that looked good once",
     "log": "the run ledger — what has already been tried, and killed",
 }
@@ -209,6 +222,7 @@ examples:
   nullres run    -c configs/btc_1h.toml --save     backtest, with baselines
   nullres robust -c configs/btc_4h.toml -s donchian
   nullres xsec   -c configs/xsec_4h.toml --universe 2021-12 --top-n 40 --verify
+  nullres xrule  -c configs/xrule_4h.toml --rule momentum
   nullres log --verdict KILLED                     what have I already killed?
 
 Any config value can be overridden without editing the file:
@@ -314,6 +328,21 @@ def build_parser() -> argparse.ArgumentParser:
                       help="run the controls that decide whether panel skill is "
                            "real — shuffled labels, survivors-only, per-symbol "
                            "spread, delisted P&L share, tail census")
+
+    # Few options on purpose: the book, the battery and the verdict were fixed
+    # in advance, so there is no flag that could tune them.
+    xrule = add("xrule")
+    _add_config_options(xrule, "configs/xrule_4h.toml")
+    xrule.add_argument("--rule", "-r", default=None, metavar="NAME",
+                       help="which rule to test: momentum or carry (needed)")
+    xrule.add_argument("--universe", default="2021-12", metavar="YYYY-MM",
+                       help="enumerate the universe from the archive as of this "
+                            "month [2021-12]")
+    xrule.add_argument("--top-n", type=int, default=40, metavar="N",
+                       help="keep the top-N by TRAILING dollar volume [40]")
+    xrule.add_argument("--holdout", action="store_true",
+                       help=f"allow data.end past {api.LAST_RESEARCH_MONTH}. The "
+                            f"holdout can be looked at once; the ledger records it")
 
     log = add("log")
     log.add_argument("--verdict", default=None,

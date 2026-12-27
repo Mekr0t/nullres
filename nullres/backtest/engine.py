@@ -88,6 +88,11 @@ class BacktestResult:
     #: The bar whose return is the total loss, or None. Like every row here it
     #: is labelled by its decision, so the event is inside the bar after it.
     liquidated_at: pd.Timestamp | None = None
+    #: (bars x assets), only with `detail`: what each holding earned from its
+    #: price and from funding, as a fraction of equity right after the fill.
+    #: Zero from the ruin on, because a liquidation has no legs to split into.
+    price_pnl: np.ndarray | None = None
+    funding_pnl: np.ndarray | None = None
 
     @property
     def n_trades(self) -> int:
@@ -116,7 +121,8 @@ def simulate(index: pd.Index, target: np.ndarray, log_ret: np.ndarray,
              adverse_down: np.ndarray | None = None,
              rebalance: np.ndarray | None = None,
              signed: bool = False,
-             impact: np.ndarray | None = None) -> BacktestResult:
+             impact: np.ndarray | None = None,
+             detail: bool = False) -> BacktestResult:
     """The accounting behind both `backtest` and `crosssec.backtest_panel`.
 
     Every array is (bars x assets) and row t describes the holding period of
@@ -137,6 +143,7 @@ def simulate(index: pd.Index, target: np.ndarray, log_ret: np.ndarray,
         signed: report `position` as net rather than gross notional.
         impact: `impact.impact_scale` at the close of t. Trading |dw| of an
             asset costs |dw| x (flat rate + impact x sqrt(|dw|)).
+        detail: also return `price_pnl` and `funding_pnl`.
 
     There is no loop over bars. Between two trades the whole account scales
     with the equity it started from, so each stretch can be computed as if it
@@ -216,6 +223,12 @@ def simulate(index: pd.Index, target: np.ndarray, log_ret: np.ndarray,
         position = size / equity_open
         open_notional = gross_close / equity_close
 
+        price_pnl = funding_pnl = None
+        if detail:
+            price_pnl = (closed - opened) / equity_open[:, None]
+            funding_pnl = (np.zeros_like(closed) if funding is None
+                           else -closed * funding / equity_open[:, None])
+
     per_bar = [gross, cost, turnover, position, open_notional]
     closing = [open_notional]
     if impact is not None:
@@ -237,6 +250,8 @@ def simulate(index: pd.Index, target: np.ndarray, log_ret: np.ndarray,
             series[ruin] = 0.0
         for series in per_bar:
             series[ruin + 1:] = 0.0
+        if detail:
+            price_pnl[ruin:] = funding_pnl[ruin:] = 0.0
 
     net = gross - cost
     return BacktestResult(
@@ -253,6 +268,8 @@ def simulate(index: pd.Index, target: np.ndarray, log_ret: np.ndarray,
         closing_impact=(None if impact is None
                         else pd.Series(closing_impact, index=index)),
         liquidated_at=None if ruin is None else index[ruin],
+        price_pnl=price_pnl,
+        funding_pnl=funding_pnl,
     )
 
 

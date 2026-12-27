@@ -266,6 +266,63 @@ class XsecResult:
                    key=lambda kv: kv[1].get("gross_exposure", 0.0))
 
 
+@dataclass(frozen=True)
+class Condition:
+    """One pre-registered requirement and the value it was held against."""
+
+    name: str
+    value: float | int | bool
+    needs: str                       # e.g. "> 0"
+    passed: bool
+    kills: bool = False              # failing this one alone means KILLED
+
+
+@dataclass
+class XruleResult:
+    """`nullres xrule` — one cross-sectional rule against its battery."""
+
+    cfg: RunConfig
+    rule: str
+    params: dict[str, float]         # the primary setting
+    top_k: int
+    rebalance: int
+    universe_month: str
+    top_n: int
+    holdout: bool
+    panel: Panel
+    survivorship: Check
+    window: pd.Series                # bool per bar: the measured ones
+    positions: pd.DataFrame          # target weights of the primary book
+    primary: dict
+    #: Total return by source, in units of the starting capital: price_long,
+    #: price_short, funding, trading_costs, liquidation.
+    sources: dict[str, float]
+    by_coin: pd.Series               # the same units, before trading costs
+    market: dict[str, float] | None  # beta and correlation to BTC
+    grid: pd.DataFrame               # one row per setting x top_k
+    phases: pd.DataFrame             # one row per schedule offset
+    years: pd.DataFrame
+    doubled_costs: dict
+    breakeven_multiple: float
+    top_coins: pd.Series             # the coins removed, with what they earned
+    without_top: dict
+    bootstrap: dict[str, float]      # p5, p95, p_not_positive
+    benchmarks: dict[str, dict]
+    #: Share of rebalances where volume, not the rule, decided who got in.
+    tie_share: float
+    n_rebalances: int
+    verdict: str                     # KILLED | SURVIVED | INCONCLUSIVE
+    conditions: list[Condition]
+    n_trials: int = 1
+    trials_caveat: str = ""
+    killed_warning: str = ""
+    record: RunRecord | None = None
+
+    @property
+    def failed(self) -> list[Condition]:
+        return [c for c in self.conditions if not c.passed]
+
+
 @dataclass
 class FeatureImportanceResult:
     """`nullres features` — permutation importance on the last fold's test window."""
@@ -309,5 +366,6 @@ class LedgerView:
 __all__ = [
     "RunResult", "AuditResult", "BudgetResult", "SweepResult",
     "RobustnessResult", "AblationResult", "PanelVerification", "XsecResult",
+    "Condition", "XruleResult",
     "FeatureImportanceResult", "FetchResult", "LedgerView",
 ]
