@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import subprocess
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -396,7 +397,8 @@ def _stale_funding(have: dict, last: pd.Timestamp) -> str | None:
     return None
 
 
-def run(root: str | Path = ".", feed=None, clock=utc_now) -> PaperRun:
+def run(root: str | Path = ".", feed: BinanceRest | None = None,
+        clock: Callable[[], pd.Timestamp] = utc_now) -> PaperRun:
     """Journal the target weights of every closed bar that has none yet.
 
     Args:

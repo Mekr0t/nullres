@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import time
 from collections import deque
+from collections.abc import Callable
 
 import pandas as pd
 import requests
@@ -49,7 +50,8 @@ class BinanceRest:
         sleep: for tests, so that backoff costs no time.
     """
 
-    def __init__(self, session=None, sleep=time.sleep) -> None:
+    def __init__(self, session: requests.Session | None = None,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
         self.session = session or requests.Session()
         self.sleep = sleep
         self._funding_calls: deque[float] = deque()
