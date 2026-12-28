@@ -11,7 +11,8 @@
 # carry_staggered was designed on 2026-12-27 AFTER seeing carry's results on the
 # same coins and years (their spread over rebalance days, and their dependence on
 # three coins), so its result up to 2025 is not independent evidence. Only later
-# data can test it.
+# data can test it. It is the one rule allowed on the 2026 holdout without having
+# SURVIVED; docs/04-labels-and-strategies.md has the terms.
 #
 #     python -m nullres xrule --config configs/xrule_4h.toml --rule momentum
 #     python -m nullres xrule --config configs/xrule_4h.toml --rule carry

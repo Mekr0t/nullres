@@ -217,6 +217,24 @@ Everything else is reported and decides nothing. One year cannot prove an edge:
 the standard error of an annual Sharpe is about 1, so a rule with no edge passes
 roughly half the time. SURVIVED there means paper trading only.
 
+**One exception, decided on 2026-12-28 before any 2026 data was loaded.**
+`carry_staggered` may be run on the holdout although it did not survive: it was
+INCONCLUSIVE, meeting ten of eleven conditions and failing the deflated Sharpe.
+More trials on the same three years could only make that correction harsher, so
+later data is the only test left for it. This weakens the protocol, and the
+result has to be read that way. It uses up 2026 for every other rule. The terms:
+
+- one run, once the December 2026 archive is published, with the rule, the
+  costs and `configs/xrule_4h.toml` as committed, apart from `data.end`;
+- **KILLED** ends the rule: no variant of it is tried on 2026;
+- **SURVIVED** leads to paper trading, not to money;
+- **INCONCLUSIVE** (a profit that doubled slippage removes) leads to neither;
+- whatever comes out is published.
+
+```bash
+python -m nullres xrule -c configs/xrule_4h.toml --rule carry_staggered --holdout --set data.end=2026-12
+```
+
 ---
 
 ## Where to look next
