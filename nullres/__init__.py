@@ -62,6 +62,9 @@ from nullres.results import (
     FeatureImportanceResult,
     FetchResult,
     LedgerView,
+    PaperCheck,
+    PaperReport,
+    PaperRun,
     PanelVerification,
     RobustnessResult,
     RunResult,
@@ -90,6 +93,7 @@ __all__ = [
     "RobustnessResult", "AblationResult", "PanelVerification", "XsecResult",
     "XruleResult",
     "FeatureImportanceResult", "FetchResult", "LedgerView",
+    "PaperRun", "PaperReport", "PaperCheck",
     # errors
     "NullresError", "ConfigError", "DataUnavailableError",
     "InsufficientDataError",

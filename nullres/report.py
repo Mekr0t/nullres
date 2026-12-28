@@ -874,6 +874,143 @@ def format_xrule(result: XruleResult) -> str:
             + "\n" + xrule_body(result))
 
 
+# ---------------------------------------------------------------------------
+# paper
+# ---------------------------------------------------------------------------
+
+def format_paper(result) -> str:
+    """The complete `nullres paper` output, whichever action it was."""
+    return {"PaperRun": _paper_run, "PaperReport": _paper_report,
+            "PaperCheck": _paper_check}[type(result).__name__](result)
+
+
+def _waiting(first_close) -> str:
+    return (f"Paper trading has not started. The first decision bar closes at "
+            f"{first_close:%Y-%m-%d %H:%M} UTC.")
+
+
+def _mismatch_lines(mismatches: list) -> list[str]:
+    if not mismatches:
+        return []
+    lines = [f"MISMATCH: {len(mismatches)} journaled decisions are not what the "
+             f"stored data and this code give now.",
+             "That means look-ahead, or data revised or lost. The journal is "
+             "unchanged."]
+    for m in mismatches[-5:]:
+        what = (f"{', '.join(m['coins'][:6])} (largest {m['largest']:.4f})"
+                if m["coins"] else "no stored bar")
+        lines.append(f"  {m['bar']}  {what}")
+    return lines
+
+
+def _paper_run(r) -> str:
+    if not r.started:
+        return _waiting(r.first_close)
+    on_time = sum(line["on_time"] for line in r.written)
+    lines = [f"newest closed bar {r.newest_bar:%Y-%m-%d %H:%M} UTC, exchange "
+             f"clock {r.skew.total_seconds():+.1f} s from this one",
+             f"journaled {len(r.written)} decisions, {on_time} on time, "
+             f"{len(r.written) - on_time} reconstructed"]
+    if r.written:
+        last = r.written[-1]
+        lines.append(f"newest: bar {last['bar']}, {len(last['weights'])} coins, "
+                     f"gross {sum(map(abs, last['weights'].values())):.2f}")
+        if last["on_time"] and last["quotes"] is None:
+            lines.append("quote snapshot failed; recorded as missing")
+    if r.revisions:
+        lines.append(f"DATA REVISED: {len(r.revisions)} stored values are served "
+                     f"differently now. The stored ones are kept.")
+    if r.damaged_lines:
+        lines.append(f"journal: {r.damaged_lines} damaged line(s), an interrupted "
+                     f"write; left in place")
+    return "\n".join(lines + _mismatch_lines(r.mismatches))
+
+
+def _paper_report(r) -> str:
+    lines = _banner("PAPER TRADING: carry_staggered")
+    lines.append("Paper only: no order was ever sent, and every fill is assumed.")
+    if not r.decisions:
+        lines.append("" if r.started else _waiting(r.first_close))
+        if r.started:
+            lines.append("No decision is journaled yet. Run `nullres paper run`.")
+        return "\n".join(lines)
+    lines += [f"start {r.start:%Y-%m-%d %H:%M} UTC, newest decision bar "
+              f"{r.last_bar:%Y-%m-%d %H:%M}",
+              f"decisions {r.decisions:,}: {r.on_time:,} on time, "
+              f"{r.decisions - r.on_time:,} reconstructed",
+              "Reconstructed decisions are still out of sample, but say nothing "
+              "about execution."]
+
+    lines += _section("account")
+    if r.equity is None:
+        lines.append("  no holding period has finished yet")
+    else:
+        lines += [f"  days marked       {r.days:.1f}",
+                  f"  equity            {r.equity:.4f} (started at 1)",
+                  f"  return            {r.equity - 1:.2%}",
+                  f"  max drawdown      {r.max_drawdown:.2%}"]
+        if r.liquidated_at is not None:
+            lines.append(f"  LIQUIDATED in the period of {r.liquidated_at}. The "
+                         f"account has ended.")
+        lines.append("  by source (share of starting capital):")
+        lines += [f"    {name.replace('_', ' '):<16}{value:>9.2%}"
+                  for name, value in r.sources.items()
+                  if name != "liquidation" or value]
+        costs = -r.sources["trading_costs"]
+        lines.append(f"  trading costs paid {costs:.2%}; funding net "
+                     f"{r.sources['funding']:+.2%}")
+        if r.sharpe is None:
+            lines.append("  Sharpe            not shown before 90 days: its "
+                         "standard error is about 2 there")
+        else:
+            lines.append(f"  Sharpe            {r.sharpe:.2f} (one year has a "
+                         f"standard error of about 1)")
+
+    lines += _section("current targets")
+    ordered = sorted(r.weights.items(), key=lambda kv: -kv[1])
+    lines += [f"  {symbol:<16}{weight:>+8.2%}" for symbol, weight in ordered]
+    if not ordered:
+        lines.append("  flat")
+
+    e = r.execution
+    lines += _section("execution, on-time decisions only")
+
+    def bps(value) -> str:
+        return "not yet known" if value is None else f"{value:.2f} bps"
+
+    paid = "" if r.paid_slippage_bps is None else (
+        f", {r.paid_slippage_bps:.2f} bps with impact")
+    lines += [f"  assumed slippage  {r.assumed_slippage_bps:.2f} bps flat{paid}",
+              f"  half-spread       {bps(e['half_spread_bps'])} "
+              f"({e['trades_quoted']} target changes quoted)",
+              f"  fill drift        {bps(e['drift_bps'])} against the next open, "
+              f"positive is a cost ({e['trades_with_drift']})"]
+    if e["minutes_after_fill"] is not None:
+        lines.append(f"  quoted a median {e['minutes_after_fill']:.0f} minutes "
+                     f"after the fill time")
+    if e["snapshots_missing"]:
+        lines.append(f"  quote snapshots missing: {e['snapshots_missing']}")
+
+    lines += _section("integrity")
+    lines += [f"  data revisions    {len(r.revisions)}",
+              f"  mismatches        {len(r.mismatches)}",
+              f"  damaged lines     {r.damaged_lines}",
+              f"  code commits      {', '.join(r.commits)}"]
+    if r.other_configs:
+        lines.append(f"  {r.other_configs} lines were written under another "
+                     f"config or coin list")
+    return "\n".join(lines + _mismatch_lines(r.mismatches))
+
+
+def _paper_check(r) -> str:
+    lines = [f"API against the cached archive, {r.month}:"]
+    lines += [f"  {row['symbol']:<10}{row['kind']:<9}archive {row['archive']:>4}  "
+              f"api {row['api']:>4}  differ {row['differ']:>3}  "
+              f"{'ok' if row['match'] else 'MISMATCH'}" for row in r.rows]
+    lines.append(f"exchange clock minus this one: {r.skew.total_seconds():+.2f} s")
+    return "\n".join(lines)
+
+
 __all__ = [
     "ledger_line",
     "run_header", "run_body", "format_run",
@@ -885,5 +1022,5 @@ __all__ = [
     "features_header", "features_body", "format_features",
     "xsec_header", "xsec_body", "format_xsec", "format_verification",
     "xrule_header", "xrule_body", "format_xrule",
-    "format_fetch", "format_ledger",
+    "format_paper", "format_fetch", "format_ledger",
 ]

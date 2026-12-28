@@ -22,6 +22,10 @@ The machinery that tries to disprove a result rather than produce one.
 
 ::: nullres.panelaudit
 
+## Paper trading
+
+::: nullres.paper
+
 ## The run ledger
 
 ::: nullres.runlog

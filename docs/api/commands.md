@@ -15,6 +15,7 @@ One function per command. Each computes and returns a
         - xsec
         - xrule
         - xrule_args
+        - paper
         - feature_importance
         - fetch
         - ledger

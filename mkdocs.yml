@@ -77,6 +77,7 @@ nav:
       - Leakage catalogue: 02-leakage.md
       - Costs and execution: 03-costs.md
       - Labels and strategies: 04-labels-and-strategies.md
+      - Paper trading: 07-paper-trading.md
   - Results:
       - The measurements: research.md
       - The graveyard: 05-graveyard.md

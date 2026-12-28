@@ -365,9 +365,60 @@ class LedgerView:
     limit: int = 25
 
 
+
+@dataclass
+class PaperRun:
+    """`nullres paper run` - the decisions written down this time."""
+
+    started: bool                    # False before the first paper bar closed
+    first_close: pd.Timestamp
+    newest_bar: pd.Timestamp | None = None
+    written: list = field(default_factory=list)        # new journal lines
+    mismatches: list = field(default_factory=list)     # bar, coins, largest
+    revisions: list = field(default_factory=list)      # new ones only
+    damaged_lines: int = 0
+    skew: pd.Timedelta | None = None # exchange clock minus this one
+
+
+@dataclass
+class PaperReport:
+    """`nullres paper report` - the paper account and how it was made."""
+
+    start: pd.Timestamp
+    first_close: pd.Timestamp
+    started: bool
+    damaged_lines: int = 0
+    decisions: int = 0
+    on_time: int = 0
+    last_bar: pd.Timestamp | None = None
+    weights: dict = field(default_factory=dict)        # newest targets
+    commits: list = field(default_factory=list)
+    other_configs: int = 0           # lines written under another config
+    mismatches: list = field(default_factory=list)
+    revisions: list = field(default_factory=list)
+    execution: dict = field(default_factory=dict)      # see paper.execution
+    assumed_slippage_bps: float = 0.0
+    # The account; `equity` is None while no holding period has finished.
+    days: float = 0.0
+    equity: float | None = None
+    max_drawdown: float = 0.0
+    sources: dict = field(default_factory=dict)        # share of starting capital
+    paid_slippage_bps: float | None = None             # flat part plus impact
+    liquidated_at: pd.Timestamp | None = None
+    sharpe: float | None = None      # None before paper.MIN_SHARPE_DAYS
+
+
+@dataclass
+class PaperCheck:
+    """`nullres paper check` - the API against the cached archive."""
+
+    month: str
+    rows: list                       # symbol, kind, archive, api, differ, match
+    skew: pd.Timedelta
+
 __all__ = [
     "RunResult", "AuditResult", "BudgetResult", "SweepResult",
     "RobustnessResult", "AblationResult", "PanelVerification", "XsecResult",
-    "Condition", "XruleResult",
+    "Condition", "XruleResult", "PaperRun", "PaperReport", "PaperCheck",
     "FeatureImportanceResult", "FetchResult", "LedgerView",
 ]

@@ -40,7 +40,7 @@ from nullres.pipeline import (
 from nullres.results import (
     AblationResult, AuditResult, BudgetResult, FeatureImportanceResult,
     FetchResult, LedgerView, PanelVerification, RobustnessResult, RunResult,
-    SweepResult, XruleResult, XsecResult,
+    SweepResult, XruleResult, XsecResult, PaperCheck, PaperReport, PaperRun,
 )
 
 log = logging.getLogger(__name__)
@@ -53,6 +53,10 @@ SWEEP_HOLDS = [12, 48, 168, 336, 720]
 
 # Default counterparties for `robust`'s cross-symbol transfer test.
 TRANSFER_SYMBOLS = ("ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT")
+
+# Index products, not single assets: BTCDOM is BTC dominance, DEFI a basket.
+# Ranking them against single coins is not a cross-section.
+INDEX_PRODUCTS = frozenset({"BTCDOMUSDT", "DEFIUSDT"})
 
 # Slippage levels for the xsec cost-sensitivity table. The config's own rate is
 # prepended. 8bps is about right for BTC perps and fiction for thin alts —
@@ -465,11 +469,8 @@ def resolve_universe(cfg: RunConfig, symbols: list[str] | None = None,
     if universe_month:
         from nullres.data.universe import universe_as_of
 
-        # Index products, not single assets: BTCDOM is BTC dominance, DEFI a
-        # basket. Ranking them against single coins is not a cross-section.
-        exclude = {"BTCDOMUSDT", "DEFIUSDT"}
         return [s for s in universe_as_of(universe_month, cfg.data.interval)
-                if s not in exclude], False
+                if s not in INDEX_PRODUCTS], False
     return list(UNIVERSE_2021_12), True
 
 
@@ -793,6 +794,24 @@ def _xrule_metrics(r: XruleResult) -> dict[str, Any]:
     if r.tranches > 1:
         out["tranches"], out["max_weight"] = r.tranches, r.max_weight
     return out
+
+
+def paper(action: str = "report", root: str = "."
+          ) -> PaperRun | PaperReport | PaperCheck:
+    """Paper trading of `carry_staggered`, see `nullres.paper`. No orders.
+
+    Args:
+        action: "run" journals the closed bars that have no decision yet,
+            "report" reads what is journaled and stored, "check" compares the
+            exchange's API with the cached 2025 archive.
+    """
+    from nullres import paper as trading
+
+    actions = {"run": trading.run, "report": trading.report, "check": trading.check}
+    if action not in actions:
+        raise ConfigError(f"unknown paper action {action!r}; "
+                          f"choose from {sorted(actions)}")
+    return actions[action](root)
 
 
 def verify_panel(panel, cfg, proba, positions, mean_auc: float,

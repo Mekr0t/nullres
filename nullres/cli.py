@@ -177,7 +177,14 @@ def cmd_xrule(cfg, args) -> int:
     return 0
 
 
+def cmd_paper(cfg, args) -> int:
+    """Paper trading of one fixed rule. No config: nothing here is a choice."""
+    print(report.format_paper(api.paper(args.action)))
+    return 0
+
+
 COMMANDS = {
+    "paper": cmd_paper,
     "fetch": cmd_fetch,
     "log": cmd_log,
     "budget": cmd_budget,
@@ -212,6 +219,7 @@ COMMAND_HELP = {
     "xsec": "cross-sectional long/short on a panel of symbols",
     "xrule": "one long/short rule, no model, against a fixed battery and verdict",
     "robust": "three attempts to falsify a strategy that looked good once",
+    "paper": "paper trading of carry_staggered: journal targets, no orders",
     "log": "the run ledger — what has already been tried, and killed",
 }
 
@@ -224,6 +232,7 @@ examples:
   nullres xsec   -c configs/xsec_4h.toml --universe 2021-12 --top-n 40 --verify
   nullres xrule  -c configs/xrule_4h.toml --rule momentum
   nullres log --verdict KILLED                     what have I already killed?
+  nullres paper report                             how the paper account stands
 
 Any config value can be overridden without editing the file:
   nullres run -c configs/btc_1h.toml --set sizing.min_hold=168
@@ -345,6 +354,12 @@ def build_parser() -> argparse.ArgumentParser:
                        help=f"judge calendar 2026 alone, on the primary setting "
                             f"(needs data.end={api.HOLDOUT_END}). It can be looked "
                             f"at once; the ledger records it")
+
+    paper = add("paper")
+    paper.add_argument("action", nargs="?", default="report",
+                       choices=["run", "report", "check"],
+                       help="run: journal the closed bars; report: the account; "
+                            "check: the API against the 2025 archive [report]")
 
     log = add("log")
     log.add_argument("--verdict", default=None,

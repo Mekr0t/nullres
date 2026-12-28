@@ -100,8 +100,11 @@ class _Market:
 
 def _load_market(cfg, symbols: list[str] | None, top_n: int | None,
                  screen_window: int, verbose: bool,
-                 progress: bool = False) -> _Market:
-    """Bars for every symbol and who was tradable when. No features, no signal."""
+                 progress: bool = False, source=None) -> _Market:
+    """Bars for every symbol and who was tradable when. No features, no signal.
+
+    `source` replaces the archive, see `load_rule_panel`.
+    """
     symbols = symbols or UNIVERSE_2021_12
     d = cfg.data
 
@@ -112,8 +115,9 @@ def _load_market(cfg, symbols: list[str] | None, top_n: int | None,
     for done, symbol in enumerate(symbols, start=1):
         if progress and (done % 10 == 0 or done == len(symbols)):
             log.info("  bars %s/%d", f"{done:>4}", len(symbols))
-        bars = load_binance(symbol, d.interval, d.start, d.end, d.cache_dir,
-                            verbose=False, market="um", required=False)
+        bars = (load_binance(symbol, d.interval, d.start, d.end, d.cache_dir,
+                             verbose=False, market="um", required=False)
+                if source is None else source.bars(symbol))
         # Absent data only. A minimum on len(bars) would be a minimum on how
         # long the coin WENT ON to trade: it deletes the ones that died young.
         # The screen's trailing `min_history` is the point-in-time version.
@@ -310,19 +314,27 @@ def _market_frames(market: _Market, data_cfg
 
 
 def load_rule_panel(cfg, symbols: list[str] | None = None, verbose: bool = True,
-                    top_n: int | None = None, screen_window: int = 180) -> Panel:
+                    top_n: int | None = None, screen_window: int = 180,
+                    source=None) -> Panel:
     """`load_panel` without the model's half: no features and no label.
 
     Same symbols, bars, screen, returns and liquidity, plus the closes and raw
     settlements a rule is scored on. Never touches open-interest metrics.
+
+    `source` replaces the archive for another feed: `source.bars(symbol)` and
+    `source.funding(symbol)` return frames shaped like those of `load_binance`
+    and `load_funding`, or None.
     """
     market = _load_market(cfg, symbols, top_n, screen_window, verbose,
-                          progress=verbose)
+                          progress=verbose, source=source)
     settlements = {}
     for done, (symbol, bars) in enumerate(market.bars.items(), start=1):
-        sym_cfg = _symbol_cfg(cfg.data, symbol)
-        sym_cfg.metrics = False
-        settlements[symbol] = load_auxiliary(sym_cfg, verbose=False, bars=bars)[0]
+        if source is None:
+            sym_cfg = _symbol_cfg(cfg.data, symbol)
+            sym_cfg.metrics = False
+            settlements[symbol] = load_auxiliary(sym_cfg, verbose=False, bars=bars)[0]
+        else:
+            settlements[symbol] = source.funding(symbol)
         if verbose and (done % 10 == 0 or done == len(market.bars)):
             log.info("  funding %s/%d", f"{done:>4}", len(market.bars))
 

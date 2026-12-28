@@ -281,9 +281,10 @@ def test_each_command_summarises_itself():
 
 
 def test_no_command_is_missing_its_config_option():
-    """Everything except `log` operates on an experiment, so needs --config."""
+    """Everything except `log` and `paper` operates on an experiment, so needs
+    --config. Paper trading has its config fixed: a choice there is tuning."""
     from nullres.cli import COMMANDS
 
     for name in COMMANDS:
         args = _parser().parse_args([name])
-        assert hasattr(args, "config") is (name != "log"), name
+        assert hasattr(args, "config") is (name not in ("log", "paper")), name
