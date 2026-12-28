@@ -2,9 +2,11 @@
 
 > **Correction, 2026-12-27: the previous headline results were wrong.** The
 > simulator had defects, all now fixed, and the published experiments have been
-> re-run. No cross-sectional long/short book beats buying and holding BTC, no
+> re-run. No model-based long/short book beats buying and holding BTC, no
 > deflated Sharpe is positive, and the best-known result ends in liquidation. What was wrong and
-> what moved is [below](#what-the-correction-changed).
+> what moved is [below](#what-the-correction-changed). One rule without a model
+> has since reached a higher Sharpe than BTC; it is
+> [not established either](#staggered-capped-carry).
 
 The numbers. [docs/05-graveyard.md](docs/05-graveyard.md) explains what each
 one means and why the hypothesis died; this file is the measurements.
@@ -441,7 +443,7 @@ Where the money came from, as a share of starting capital:
 **Momentum is close to dead.** It fails on doubled slippage and without three
 coins, and more than its whole profit is funding it was not designed to collect.
 
-**Carry is the best book so far and still proves nothing.** It is positive on
+**Carry is the best of the first four rules and still proves nothing.** It is positive on
 every rebalance day and in every neighbouring setting. But without TRB, ZEC and SOL there is nothing left, it lost a third in
 2023, and three years cannot exclude a Sharpe of zero.
 
@@ -482,6 +484,51 @@ taking BTC out of the signal changed nothing that matters.
 every neighbouring setting, one of which is liquidated, and its break-even is at
 zero times the costs: it would lose even if trading were free.
 
+### Staggered, capped carry
+
+Carry's score held differently: seven weekly tranches a day apart, no coin above
+5% of equity, the rest in cash, the account reset to target once a day. It was
+committed (`7ce9d38`) before its own result but **designed after seeing carry's
+results on these coins and years**, to remove the two weaknesses seen there. So
+this table is not independent evidence, however good it looks.
+
+| | staggered carry | carry | BTC, held |
+|---|---|---|---|
+| total return | 104.4% | 72.1% | 243.6% |
+| Sharpe | 1.15 | 0.41 | 0.76 |
+| max drawdown | -26.3% | -63.6% | -39.6% |
+| gross exposure | 1.15x on average | 2x target | 1.09x |
+| beta to BTC | -0.05 | -0.08 | 1 |
+| median Sharpe of 9 neighbouring settings (worst) | 0.95 (0.72) | 0.44 | |
+| Sharpe over rebalance phases, min / median / max | 0.99 / 1.07 / 1.15 (6 times of day) | 0.23 / 0.74 / 1.53 (7 days) | |
+| Sharpe with slippage doubled | 0.95 | 0.15 | |
+| Sharpe without its 3 best coins | 0.63 | 0.01 | |
+| 2023 / 2024 / 2025 | 18.8% / 31.2% / 33.9% | -32.6% / 78.5% / 63.6% | |
+| bootstrap 90% interval of the Sharpe | 0.22 to 2.13 | -0.59 to 1.46 | |
+| deflated Sharpe | -0.46 @ 277 | -1.18 @ 241 | |
+| **verdict** | **INCONCLUSIVE** | **INCONCLUSIVE** | |
+
+As a share of starting capital: price of the longs 37.6%, price of the shorts
+38.3%, funding 62.2%, trading costs -33.6%. Break-even is at 3.8 times the costs.
+
+**One condition of eleven failed, and it is the one about luck.** After 277
+trials, a Sharpe of 1.15 over three years is less than the best that chance alone
+would be expected to produce. The bootstrap interval above zero does not answer
+that: it knows nothing about the other 276. The trial count is not a perfect
+judge either, since many of those trials are close relatives, but the rule was
+fixed beforehand and stays.
+
+**What cannot be said from this:** which change helped. Staggering, the cap and
+the lower exposure came together, and taking them apart would mean more trials on
+the same three years. The same three coins, TRB, ZEC and SOL, still earned the
+most, and without them the Sharpe falls by almost half.
+
+A separate script that imports nothing from `nullres` rebuilt the book from the
+raw archive files, counting contracts bar by bar in dollars. It got the same
+total, Sharpe and drawdown, and the same with slippage doubled, to 12 digits. That
+rules out a coding error in the engine; it shares the engine's assumptions about
+fills, impact and margin, and does not test them. (One-off, not in the ledger.)
+
 ---
 
 ## Reproducing
@@ -491,6 +538,7 @@ python -m nullres xrule --config configs/xrule_4h.toml --rule momentum
 python -m nullres xrule --config configs/xrule_4h.toml --rule carry
 python -m nullres xrule --config configs/xrule_4h.toml --rule relative_strength
 python -m nullres xrule --config configs/xrule_4h.toml --rule reversal
+python -m nullres xrule --config configs/xrule_4h.toml --rule carry_staggered
 ```
 
 Every result above is described entirely by a file in `configs/`. The data

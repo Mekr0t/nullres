@@ -531,8 +531,10 @@ Reproduce: `python -m nullres xrule --config configs/xrule_4h.toml --rule revers
 - **Funding carry without a model.** INCONCLUSIVE, not dead: positive on all 7
   rebalance days and in all 9 neighbouring settings, but Sharpe 0.41 is within
   luck and three coins carry it. Momentum and relative strength got the same
-  verdict on much worse evidence. See
-  [the numbers](../RESEARCH.md#4-rules-without-a-model).
+  verdict on much worse evidence. Held in seven capped tranches it reaches 1.15
+  and fails only the correction for luck, but that version was designed after
+  seeing the first one's results on the same years, so only later data can test
+  it. See [the numbers](../RESEARCH.md#staggered-capped-carry).
 - **Turning ranking skill into a book.** AUC 0.5627 across 136 symbols survived
   the correction. No construction tried so far makes money from it.
 - **The 46-feature wide panel.** Not re-run; needs about 6 hours of metrics

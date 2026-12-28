@@ -199,6 +199,7 @@ proved it.
 | cross-sectional (136) | **AUC 0.5627, and the k=2 book is liquidated** |
 | momentum, no model | inconclusive: gone with doubled slippage or without 3 coins |
 | funding carry, no model | inconclusive: Sharpe 0.41, and nothing left without 3 coins |
+| the same carry in 7 capped tranches | inconclusive: Sharpe 1.15, but designed after seeing the row above, and within luck after 277 trials |
 | relative strength to BTC, no model | inconclusive, and the same failures as momentum |
 | 3-day reversal, no model | killed: loses even with free trading |
 
@@ -217,8 +218,11 @@ there. On the same panel:
   longshort_k2    -100.0%    -0.63   liquidated 2024-11-12
 ```
 
-No cross-sectional long/short book beats buying and holding BTC, and no deflated
-Sharpe anywhere in the project is positive. The ledger holds **268 distinct trials**, and
+No model-based long/short book beats buying and holding BTC. One rule without a
+model, staggered carry, has a higher Sharpe than BTC (1.15 against 0.76) and a
+lower return (104% against 244%), and is
+[not established](RESEARCH.md#staggered-capped-carry). No deflated Sharpe
+anywhere in the project is positive. The ledger holds **277 distinct trials**, and
 `nullres` reads the count from it, so the correction applies itself rather than
 depending on anyone remembering to. Predicting which coin will beat the median
 is not the same as making money from that prediction.
