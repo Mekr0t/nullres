@@ -43,7 +43,7 @@ from nullres.crosssec import Panel, backtest_panel, load_rule_panel
 from nullres.data.binance import KEEP, _validate, load_binance
 from nullres.data.futures import load_funding
 from nullres.data.rest import BinanceRest, to_ms
-from nullres.data.universe import universe_as_of
+from nullres.data.universe import REUSED_TICKERS, universe_as_of
 from nullres.errors import DataUnavailableError, NullresError
 from nullres.results import PaperCheck, PaperReport, PaperRun
 from nullres.rulebattery import REBALANCE, TOP_K, attribute, rule_book
@@ -247,7 +247,8 @@ def _setup(root: Path) -> tuple[RunConfig, list[str], str]:
             f"(nullres xrule); paper trading uses that list and no other.")
     symbols = [s for s in universe_as_of(UNIVERSE_MONTH, cfg.data.interval,
                                          cache_dir=cfg.data.cache_dir)
-               if s not in INDEX_PRODUCTS]
+               # The coins behind the reused tickers were gone before the warm-up.
+               if s not in INDEX_PRODUCTS and s not in REUSED_TICKERS]
     fingerprint = load_config(root / CONFIG)
     return cfg, symbols, config_hash(fingerprint, {"universe": symbols, "top_n": TOP_N})
 

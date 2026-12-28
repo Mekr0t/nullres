@@ -436,3 +436,22 @@ def test_the_client_pages_and_never_asks_past_the_end():
     assert len(rows) == 1501 and rows[-1] == [1500 * step, 1.0, 2.0, 0.5, 1.5, 10.0, 3.0]
     assert [(p["startTime"], p["limit"]) for _, p, _ in asked] == [(0, 1500), (1500 * step, 1)]
     assert all(p["endTime"] == 1500 * step for _, p, _ in asked)
+
+
+def test_a_reused_ticker_is_not_the_coin_it_was(root, monkeypatch):
+    """Its later bars reach neither the panel nor the paper coin list."""
+    from nullres.data import universe
+
+    bars, funding = make_world()
+    reused, day = "C01USDT", TIMES[FIRST - 60].normalize()
+    before = backtest_pass(root, bars, funding)[1]
+    assert before.tradable.loc[day:, reused].any()
+    for tickers in (universe.REUSED_TICKERS, P.REUSED_TICKERS):
+        monkeypatch.setitem(tickers, reused, day)
+    after = backtest_pass(root, bars, funding)[1]
+    assert not after.tradable.loc[day:, reused].any()
+    assert after.closes.loc[day:, reused].isna().all()
+    earlier = TIMES[TIMES < day]
+    assert after.tradable.loc[earlier, reused].equals(
+        before.tradable.loc[earlier, reused])
+    assert reused not in P._setup(root)[1]

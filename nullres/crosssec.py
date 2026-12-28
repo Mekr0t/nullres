@@ -105,6 +105,8 @@ def _load_market(cfg, symbols: list[str] | None, top_n: int | None,
 
     `source` replaces the archive, see `load_rule_panel`.
     """
+    from nullres.data.universe import same_asset
+
     symbols = symbols or UNIVERSE_2021_12
     d = cfg.data
 
@@ -118,6 +120,7 @@ def _load_market(cfg, symbols: list[str] | None, top_n: int | None,
         bars = (load_binance(symbol, d.interval, d.start, d.end, d.cache_dir,
                              verbose=False, market="um", required=False)
                 if source is None else source.bars(symbol))
+        bars = same_asset(symbol, bars)
         # Absent data only. A minimum on len(bars) would be a minimum on how
         # long the coin WENT ON to trade: it deletes the ones that died young.
         # The screen's trailing `min_history` is the point-in-time version.

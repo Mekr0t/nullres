@@ -231,6 +231,13 @@ result has to be read that way. It uses up 2026 for every other rule. The terms:
 - **INCONCLUSIVE** (a profit that doubled slippage removes) leads to neither;
 - whatever comes out is published.
 
+Amended the same day, still before any 2026 data was loaded: three tickers of the
+December 2021 universe now belong to another asset. LITUSDT is a different coin
+from 2025-12-23, and NUUSDT and ANTUSDT are stock perpetuals from 2026-11-12 and
+2026-11-17. Their bars are dropped from those days on (`REUSED_TICKERS` in
+`nullres/data/universe.py`) in every panel, and paper trading leaves them out. The
+only thing used to decide this was the exchange's listing dates.
+
 ```bash
 python -m nullres xrule -c configs/xrule_4h.toml --rule carry_staggered --holdout --set data.end=2026-12
 ```

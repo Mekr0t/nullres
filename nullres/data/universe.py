@@ -116,6 +116,23 @@ def delisted_from_cache(symbols: list[str], interval: str, end: str,
     return out
 
 
+#: Tickers the exchange gave to another asset after the first one was gone, and
+#: the day the new contract was listed. From then on the symbol is not the coin
+#: a 2021 universe chose: LIT was Litentry; NU and ANT are now stock perpetuals.
+#: From listing dates alone, fixed on 2026-12-28 before any 2026 price was seen.
+REUSED_TICKERS = {
+    "LITUSDT": pd.Timestamp("2025-12-23"),
+    "NUUSDT": pd.Timestamp("2026-11-12"),
+    "ANTUSDT": pd.Timestamp("2026-11-17"),
+}
+
+
+def same_asset(symbol: str, bars: pd.DataFrame | None) -> pd.DataFrame | None:
+    """The bars up to the day the ticker went to another asset, if it did."""
+    reused = REUSED_TICKERS.get(symbol)
+    return bars if bars is None or reused is None else bars[bars.index < reused]
+
+
 def liquidity_screen(volumes: pd.DataFrame, top_n: int = 40,
                      window: int = 180, min_history: int = 180) -> pd.DataFrame:
     """Boolean mask: is this symbol in the top-N by TRAILING dollar volume?
