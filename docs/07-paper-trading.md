@@ -32,6 +32,9 @@ On Windows, `scripts/paper_task.ps1` registers a task for your user that runs
 `paper run` three minutes after every 4h close, and `-Remove` removes it. It
 runs while you are logged on, and after the PC was off.
 
+On a Linux server, `scripts/paper_run.sh` is the same for cron; the line for the
+crontab is at its top. The server must not be in a country Binance refuses.
+
 ## Files
 
 | file | what it holds |
