@@ -75,7 +75,7 @@ later is known. A liquidation ends the account. No Sharpe ratio is shown before
 `scripts/paper_alert.py` sends plain-text messages about the journal. It reads
 `paper/journal.jsonl` and `data/paper/task.log`. For the weekly summary it also
 runs the paper report, which reads the config, the coin list and the stored
-bars. It asks the exchange nothing and only sends text.
+bars. It asks the exchange nothing.
 
 - **Behind**: the newest journaled bar is two or more 4h bars older than the
   last closed bar. One missed bar heals itself and sends nothing. The message
@@ -91,6 +91,10 @@ bars. It asks the exchange nothing and only sends text.
   revisions, damaged lines and any liquidation. It is also the sign of life: if
   it stops coming, check the server. Nothing else can report a dead server,
   because a dead server sends nothing.
+
+- **Backup**: right after the summary, `paper/journal.jsonl` itself, as a file.
+  A server that breaks costs at most the records of a week. The decisions could
+  be computed again, but not when they were written or what the quotes were.
 
 Setup, once, as the user who runs cron. First send any message to your bot in
 Telegram, then:

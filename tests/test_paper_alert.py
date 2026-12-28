@@ -56,10 +56,18 @@ class Session:
         self.fail, self.status, self.updates = fail, status, updates or []
         self.answer, self.updates_body = answer, updates_body
         self.sent: list[str] = []
+        self.files: list[tuple[str, bytes]] = []
+        self.fail_files = False
         self.posts = 0
 
-    def post(self, url, json, timeout):
+    def post(self, url, timeout, json=None, data=None, files=None):
         assert timeout == 20
+        if files:
+            assert url.endswith("/sendDocument") and data == {"chat_id": CHAT}
+            if self.fail or self.fail_files:
+                raise requests.ConnectionError(f"could not reach {url}")
+            self.files.append(files["document"])
+            return Response(self.status, self.answer)
         self.posts += 1
         if self.fail:
             raise requests.ConnectionError(f"could not reach {url}")
@@ -74,6 +82,11 @@ class Session:
 
 def tell_via(session: Session):
     return lambda text: A.send(session, TOKEN, CHAT, text, pause=no_pause)
+
+
+def attach_via(session: Session):
+    return lambda name, content: A.send_file(session, TOKEN, CHAT, name, content,
+                                             pause=no_pause)
 
 
 def fake_report(root, clock):
@@ -100,7 +113,7 @@ def expected(now: pd.Timestamp) -> pd.Timestamp:
 
 
 def run(root: Path, now: pd.Timestamp, session: Session, report_fn=fake_report) -> bool:
-    return A.alerts(now, root, tell_via(session), report_fn)
+    return A.alerts(now, root, tell_via(session), attach_via(session), report_fn)
 
 
 def alarms(session: Session) -> list[str]:
@@ -367,3 +380,39 @@ def test_setup_on_a_malformed_answer_saves_nothing(tmp_path, capsys, body):
     captured = capsys.readouterr()
     assert captured.out == "" and len(captured.err.splitlines()) == 1
     assert "getUpdates failed" in captured.err and TOKEN not in captured.err
+
+
+def test_the_journal_is_backed_up_once_a_week(tmp_path, capsys):
+    set_journal(tmp_path, expected(MONDAY))
+    content = (tmp_path / P.JOURNAL).read_bytes()
+    session = Session()
+    session.fail_files = True
+    assert not run(tmp_path, MONDAY, session)
+    assert len(session.sent) == 1 and "backup_week" not in state_of(tmp_path)
+    streams = capsys.readouterr()
+    assert TOKEN not in streams.out + streams.err
+
+    # The upload alone is tried again; then nothing until the next week.
+    session.fail_files = False
+    for bars in (1, 2):
+        assert run(tmp_path, MONDAY + bars * BAR, session)
+    assert session.files == [("journal-2027-01-04.jsonl", content)]
+    assert sum(text.startswith("Weekly") for text in session.sent) == 1
+    set_journal(tmp_path, expected(MONDAY + pd.Timedelta("7D")))
+    assert run(tmp_path, MONDAY + pd.Timedelta("7D"), session)
+    assert [name for name, _ in session.files][1:] == ["journal-2027-01-11.jsonl"]
+
+
+def test_a_journal_that_cannot_be_read_is_backed_up_all_the_same(tmp_path):
+    path = tmp_path / P.JOURNAL
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b'{"no":"bar"}\n')
+    session = Session()
+    assert run(tmp_path, MONDAY, session)
+    assert session.files == [("journal-2027-01-04.jsonl", b'{"no":"bar"}\n')]
+
+
+def test_nothing_to_back_up(tmp_path):
+    session = Session()
+    assert run(tmp_path, START + MIN35, session)
+    assert session.files == []

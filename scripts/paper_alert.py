@@ -6,9 +6,13 @@
 `scripts/paper_run.sh` writes the journal, and nothing else says when that
 stops. This script reads the journal and the task log, and for the weekly
 summary runs `paper.report()`, which also reads the config, the coin list and
-the stored bars. It asks the exchange nothing and only sends text. It cannot
-see a dead server: a weekly summary that stops arriving is the signal, which is
-why the summary says so.
+the stored bars. It asks the exchange nothing. It cannot see a dead server: a
+weekly summary that stops arriving is the signal, which is why the summary says
+so.
+
+Once a week it also sends the journal itself, as a file. That is the backup: the
+decisions could be computed again, but not when they were written or what the
+quotes were.
 
 Token and chat id live in a file under the user's config directory, created
 readable by that user only. Request errors are reduced to their type before
@@ -48,20 +52,32 @@ REMINDER = pd.Timedelta("24h")
 #: Missing bars from this count on. One missed bar heals itself on the next run.
 PROBLEM_AT = 2
 Tell = Callable[[str], bool]
+Attach = Callable[[str, bytes], bool]
 
 
 def send(session, token: str, chat_id: int, text: str,
          pause: Callable[[float], None] = time.sleep) -> bool:
     """Deliver `text`; True once Telegram has accepted it. Plain text, retried."""
-    url = API.format(token=token, method="sendMessage")
+    return _post(session, token, "sendMessage", pause,
+                 json={"chat_id": chat_id, "text": text[:MAX_TEXT]})
+
+
+def send_file(session, token: str, chat_id: int, name: str, content: bytes,
+              pause: Callable[[float], None] = time.sleep) -> bool:
+    """Deliver a file, on the same terms as `send`."""
+    return _post(session, token, "sendDocument", pause,
+                 data={"chat_id": chat_id}, files={"document": (name, content)})
+
+
+def _post(session, token: str, method: str, pause: Callable[[float], None],
+          **payload) -> bool:
+    url = API.format(token=token, method=method)
     problem = "no attempt"
-    text = text[:MAX_TEXT]
     for attempt in range(TRIES):
         if attempt:
             pause(2 * attempt)
         try:
-            resp = session.post(url, json={"chat_id": chat_id, "text": text},
-                                timeout=TIMEOUT)
+            resp = session.post(url, timeout=TIMEOUT, **payload)
         except requests.RequestException as exc:
             problem = type(exc).__name__          # its text holds the URL
         else:
@@ -149,7 +165,8 @@ def _summary(now: pd.Timestamp, root: Path, report_fn) -> str:
         return f"{head}\nnot available: {type(exc).__name__}: {exc}"
 
 
-def alerts(now: pd.Timestamp, root: Path, tell: Tell, report_fn=P.report) -> bool:
+def alerts(now: pd.Timestamp, root: Path, tell: Tell, attach: Attach,
+           report_fn=P.report) -> bool:
     """Send whatever is due at `now`. False if a message could not be sent.
 
     State changes only after Telegram accepted the message, so a failed send is
@@ -211,6 +228,17 @@ def alerts(now: pd.Timestamp, root: Path, tell: Tell, report_fn=P.report) -> boo
     if journal and now >= monday and state.get("summary_week") != _week(now):
         if tell(_summary(now, root, report_fn)):
             state["summary_week"] = _week(now)
+            save_state(state_path, state)
+        else:
+            ok = False
+
+    # The backup, byte for byte and also when the journal cannot be read. It has
+    # its own week, so a failed upload is tried again without a second summary.
+    path = root / P.JOURNAL
+    content = path.read_bytes() if path.exists() else b""
+    if content and now >= monday and state.get("backup_week") != _week(now):
+        if attach(f"journal-{now:%Y-%m-%d}.jsonl", content):
+            state["backup_week"] = _week(now)
             save_state(state_path, state)
         else:
             ok = False
@@ -290,7 +318,11 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, config: Path = CON
         def tell(text: str) -> bool:
             return send(session, cfg["token"], cfg["chat_id"], text, pause)
 
-        ok = alerts(now or P.utc_now(), root, tell, report_fn)
+        def attach(name: str, content: bytes) -> bool:
+            return send_file(session, cfg["token"], cfg["chat_id"], name, content,
+                             pause)
+
+        ok = alerts(now or P.utc_now(), root, tell, attach, report_fn)
     except Exception as exc:              # noqa: BLE001, one line for cron's mail
         print(f"paper_alert: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
