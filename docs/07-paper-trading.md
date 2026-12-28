@@ -69,3 +69,47 @@ The journaled targets go through the backtest engine, with the same daily reset,
 costs, impact, funding and margin. A decision is marked once the price two bars
 later is known. A liquidation ends the account. No Sharpe ratio is shown before
 90 days.
+
+## Alerts on Telegram
+
+`scripts/paper_alert.py` sends plain-text messages about the journal. It reads
+`paper/journal.jsonl` and `data/paper/task.log`. For the weekly summary it also
+runs the paper report, which reads the config, the coin list and the stored
+bars. It asks the exchange nothing and only sends text.
+
+- **Behind**: the newest journaled bar is two or more 4h bars older than the
+  last closed bar. One missed bar heals itself and sends nothing. The message
+  says when it started, the newest journaled bar, how many bars are missing and
+  the last five lines of `task.log`. It is repeated at most once every 24 hours
+  while it lasts, and once more when it is over.
+- **Journal unreadable**: a line that parses but cannot be used (no `bar`, not
+  an object) is a problem of its own, with the same repeat and all-clear. No
+  summary is sent while it lasts.
+- **Weekly summary**: on the first run on or after Monday 08:00 UTC, once per
+  ISO week and only once the journal has a line. It gives the days covered, the
+  return, the max drawdown, decisions on time and in total, mismatches,
+  revisions, damaged lines and any liquidation. It is also the sign of life: if
+  it stops coming, check the server. Nothing else can report a dead server,
+  because a dead server sends nothing.
+
+Setup, once, as the user who runs cron. First send any message to your bot in
+Telegram, then:
+
+```bash
+.venv/bin/python scripts/paper_alert.py --setup
+```
+
+The token is asked for without echo. The setup finds the chat of the newest
+private message, asks you to confirm its name, sends a test message and saves
+both to `~/.config/nullres-paper/telegram.json`, created readable by you only.
+Without a message yet it saves nothing. Without the file, the script prints one
+line and exits 0.
+
+The crontab line, the same minute of every 4th hour as the run, UTC:
+
+```
+35 */4 * * * /home/USER/projects/nullres-paper/.venv/bin/python /home/USER/projects/nullres-paper/scripts/paper_alert.py
+```
+
+The state of the alerts is in `data/paper/alert_state.json`. A failed send is
+tried again on the next run. The token never goes to stdout, stderr or a log.
